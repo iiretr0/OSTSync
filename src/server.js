@@ -91,7 +91,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   createServer({
     fake,
     apiKey: process.env.GEMINI_API_KEY,
-    model: process.env.GEMINI_MODEL || 'gemini-3.8-flash',
+    model: process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite',
     dataDir: path.join(ROOT, 'data', 'songs'),
   }).listen(port, '127.0.0.1', () => console.log(`Open http://localhost:${port}${fake ? ' (fake song data)' : ''}`));
 }

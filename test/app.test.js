@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fakeParts } from '../extension/lib/fake.js';
-import { analyzeWithGemini } from '../extension/lib/gemini.js';
+import { analyzeWithGemini, retrySeconds } from '../extension/lib/gemini.js';
 import { parseTime, parseVideoId, validateParts } from '../extension/lib/parts.js';
 import { createServer } from '../src/server.js';
 
@@ -50,22 +50,51 @@ test('talks to Gemini and explains rate limits', async () => {
   assert.equal((await analyzeWithGemini({ ...args, fetchImpl: ok })).rawParts.length, 1);
   assert.match(sent.url, /\/v1beta\/interactions$/);
   assert.equal(sent.body.input[0].uri, `https://www.youtube.com/watch?v=${ID}`);
-  const limited = async () => Response.json({ error: { message: 'quota' } }, { status: 429 });
-  await assert.rejects(analyzeWithGemini({ ...args, fetchImpl: limited }), /limit reached/);
+  const limited = async () => Response.json({ error: { message: 'Rate limit exceeded. Please retry in 2h0m0s.' } }, { status: 429 });
+  let asked = 0;
+  const count = (...a) => { asked++; return limited(...a); };
+  const used = { ...args, apiKey: 'used-up', fetchImpl: count };
+  await assert.rejects(analyzeWithGemini(used), (error) => error.limited && error.retryAfter === 7200);
+  const before = asked;
+  await assert.rejects(analyzeWithGemini(used), /free limit/);
+  assert.equal(asked, before); // used-up models are not asked again
 });
 
-test('switches model when one is busy, then gives up clearly', async () => {
-  const args = { videoId: ID, duration: 60, apiKey: 'k', model: 'gemini-3.8-flash', retryDelay: 0 };
-  const busy = () => Response.json({ error: { message: 'high demand' } }, { status: 503 });
-  const done = () => Response.json({ status: 'completed', steps: [
-    { type: 'model_output', content: [{ type: 'text', text: '{"parts":[]}' }] },
-  ] });
-  const result = await analyzeWithGemini({ ...args, fetchImpl: async (url, options) =>
-    (JSON.parse(options.body).model === 'gemini-3.8-flash' ? busy() : done()) });
-  assert.equal(result.model, 'gemini-3.6-flash');
+const done = () => Response.json({ status: 'completed', steps: [
+  { type: 'model_output', content: [{ type: 'text', text: '{"parts":[]}' }] },
+] });
+
+test('switches model when one is busy or used up', async () => {
+  for (const status of [503, 429]) {
+    const result = await analyzeWithGemini({
+      videoId: ID, duration: 60, apiKey: `switch-${status}`, model: 'gemini-3.8-flash', retryDelay: 0,
+      fetchImpl: async (url, { body }) => (JSON.parse(body).model === 'gemini-3.8-flash'
+        ? Response.json({ error: { message: 'no' } }, { status }) : done()),
+    });
+    assert.equal(result.model, 'gemini-3.5-flash-lite');
+  }
+  const busy = async () => Response.json({}, { status: 503 });
+  await assert.rejects(analyzeWithGemini({ videoId: ID, duration: 60, apiKey: 'busy', retryDelay: 0, fetchImpl: busy }),
+    (error) => /is busy/.test(error.message) && !error.limited);
+});
+
+test('retries a dropped connection once', async () => {
   let calls = 0;
-  await assert.rejects(analyzeWithGemini({ ...args, fetchImpl: async () => { calls++; return busy(); } }), /No Gemini model could do it/);
-  assert.equal(calls, 6);
+  const args = { videoId: ID, duration: 60, apiKey: 'net', retryDelay: 0 };
+  await analyzeWithGemini({ ...args, fetchImpl: async () => { if (++calls === 1) throw new TypeError('Failed to fetch'); return done(); } });
+  assert.equal(calls, 2);
+  await assert.rejects(analyzeWithGemini({ ...args, fetchImpl: async () => { throw new TypeError('Failed to fetch'); } }), /Could not reach Gemini/);
+});
+
+test('explains a video Gemini may not open', async () => {
+  const refused = async () => Response.json({ error: { message: 'The caller does not have permission' } }, { status: 403 });
+  await assert.rejects(analyzeWithGemini({ videoId: ID, duration: 60, apiKey: 'no', fetchImpl: refused }), /another upload/);
+});
+
+test('reads how long to wait', () => {
+  assert.equal(retrySeconds('Please retry in 19h7m52s or upgrade'), 68872);
+  assert.equal(retrySeconds('Please retry in 31.2s.'), 32);
+  assert.equal(retrySeconds('no idea'), 60);
 });
 
 test('moves on when a model never answers', async () => {
@@ -78,7 +107,7 @@ test('moves on when a model never answers', async () => {
     fetchImpl: async (url, { body, signal }) => (JSON.parse(body).model === 'gemini-3.8-flash' ? hang(signal)
       : Response.json({ status: 'completed', steps: [{ type: 'model_output', content: [{ type: 'text', text: '{"parts":[]}' }] }] })),
   });
-  assert.equal(result.model, 'gemini-3.6-flash');
+  assert.equal(result.model, 'gemini-3.5-flash-lite');
 });
 
 test('analyzes a song only once, even across restarts', async () => {

@@ -28,6 +28,7 @@ A Chrome extension that plays the right part of your YouTube playlist for the ma
 
 ## Limits
 
+- Each Gemini model has its own free request limits. When one is used up, the next model is tried.
 - Gemini's free tier allows 8 hours of YouTube video per day, and public videos only.
 - Private, removed or non-embeddable videos are skipped.
 - Readers that show pages inside a frame from another site are not supported yet.

@@ -6,6 +6,7 @@ import { Player } from './player.js';
 const $ = (id) => document.getElementById(id);
 const PAGE_GAP_MS = 5_000; // at most one page request per 5 seconds
 const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+const waitText = (s) => (s >= 3600 ? `about ${Math.ceil(s / 3600)} hours` : `about ${Math.ceil(s / 60)} minutes`);
 const say = (text) => { $('status').textContent = text; };
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -118,13 +119,19 @@ $('analyze').onclick = async () => {
     }
     try {
       update({ ...details, progress: 'Starting…' });
-      const { rawParts, usage, model } = await analyzeWithGemini({
+      const request = () => analyzeWithGemini({
         videoId: id, duration: details.duration, apiKey, onProgress: (text) => update({ progress: `${text}…` }),
+      });
+      const { rawParts, usage, model } = await request().catch(async (error) => {
+        if (!(error.retryAfter <= 90)) throw error;
+        update({ progress: `Free limit reached. Continuing in ${error.retryAfter}s…` });
+        await wait(error.retryAfter * 1000);
+        return request();
       });
       update({ ...validateParts(rawParts, details.duration), model, usage });
     } catch (error) {
       update({ error: error.message });
-      if (error.limited) { limited = true; message = `${error.message} Finished songs are saved; continue later.`; }
+      if (error.limited) { limited = true; message = `Gemini's free limits are used up. Finished songs are saved. Press Analyze songs again in ${waitText(error.retryAfter)}.`; }
     }
     await save();
     if (limited) break;
@@ -237,7 +244,7 @@ async function handlePages(session) {
       else say(`Page: ${result.mood}. Keeping the music.`);
     } catch (error) {
       if (session === reading) say(`${error.message} The music stays as it is.`);
-      if (error.limited) session.nextRequest = Date.now() + 60_000;
+      if (error.limited) session.nextRequest = Date.now() + Math.min(error.retryAfter, 600) * 1000;
     }
   }
   session.busy = false;

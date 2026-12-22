@@ -60,11 +60,17 @@ export function readResponse(body) {
   try { return JSON.parse(text); } catch { throw new Error('Gemini returned unreadable JSON.'); }
 }
 
-// Used in this order when the chosen model is busy. All have a free tier.
-const FALLBACK_MODELS = ['gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-3.5-flash-lite'];
+// Tried in this order. All have a free tier, and each has its own limits. The lightest goes first
+// because its free limits last longest: gemini-3.8-flash allows only 20 free requests per day.
+const MODELS = ['gemini-3.5-flash-lite', 'gemini-3.6-flash', 'gemini-3.8-flash'];
 
-// Pages need a quick answer, so the lightest model goes first.
-const PAGE_MODELS = [...FALLBACK_MODELS].reverse();
+const limitedUntil = new Map(); // "key model" -> time when a used-up model can be tried again
+
+/** Seconds from "Please retry in 19h7m52s". One minute when Gemini does not say. */
+export function retrySeconds(message) {
+  const [, h = 0, m = 0, s = 0] = String(message).match(/retry in (?:(\d+)h)?(?:(\d+)m)?(?:([\d.]+)s)?/i) ?? [];
+  return Number(h) * 3600 + Number(m) * 60 + Math.ceil(Number(s)) || 60;
+}
 
 // Songs normally take under a minute. Longer videos get more time, up to 4 minutes.
 const timeLimit = (duration) => Math.min(240, Math.max(90, duration / 4)) * 1000;
@@ -84,45 +90,59 @@ async function ask({ models, buildBody, apiKey, fetchImpl, retryDelay, timeout, 
     return { ok: response.ok, status: response.status, statusText: response.statusText, body };
   };
   const problems = [];
+  const waits = []; // seconds until each used-up model is available again
   for (const name of new Set(models)) {
+    const limitKey = `${apiKey} ${name}`;
+    const blockedFor = Math.ceil(((limitedUntil.get(limitKey) ?? 0) - Date.now()) / 1000);
+    if (blockedFor > 0) {
+      waits.push(blockedFor);
+      problems.push(`${name} has reached its free limit`);
+      continue;
+    }
     let result;
-    try {
-      onProgress(`Asking ${name}`);
-      result = await send(name);
-      if (result.status === 503) {
-        onProgress(`${name} is busy, trying it once more`);
-        await new Promise((resolve) => setTimeout(resolve, retryDelay));
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      try {
+        onProgress(attempt === 1 ? `Asking ${name}` : `Trying ${name} once more`);
         result = await send(name);
+        if (result.status !== 503) break;
+      } catch (error) {
+        if (error.name === 'TimeoutError') { result = null; break; }
+        if (attempt === 2) {
+          throw new Error(`Could not reach Gemini (${error.cause?.message ?? error.message}). Check your internet, VPN or ad blocker.`);
+        }
       }
-    } catch (error) {
-      if (error.name !== 'TimeoutError') throw new Error(`Could not reach Gemini: ${error.cause?.message ?? error.message}`);
-      problems.push(`${name} did not answer in ${Math.round(timeout / 1000)}s`);
-      continue;
+      if (attempt === 1) await new Promise((resolve) => setTimeout(resolve, retryDelay));
     }
-    if (result.status === 503) {
-      problems.push(`${name} is busy`);
-      continue;
+    if (!result) problems.push(`${name} did not answer in ${Math.round(timeout / 1000)}s`);
+    else if (result.status === 503) problems.push(`${name} is busy`);
+    else if (result.status === 429) {
+      const seconds = retrySeconds(result.body.error?.message);
+      limitedUntil.set(limitKey, Date.now() + seconds * 1000);
+      waits.push(seconds);
+      problems.push(`${name} has reached its free limit`);
+    } else if (result.status === 403) {
+      // Seen for some public videos, every time, while the same key works for others.
+      throw new Error('Gemini is not allowed to open this. If other songs work, try another upload of this song; if none do, check your key');
+    } else if (!result.ok) {
+      throw new Error(`Gemini error ${result.status} from ${name}: ${result.body.error?.message ?? result.statusText}`);
+    } else {
+      return { data: readResponse(result.body), usage: result.body.usage ?? null, model: name };
     }
-    if (!result.ok) {
-      const detail = result.body.error?.message ?? result.statusText;
-      const limited = result.status === 429;
-      const error = new Error(limited
-        ? `Gemini free-tier limit reached for ${name}. Try again later. (${detail})`
-        : `Gemini error ${result.status} from ${name}: ${detail}`);
-      error.limited = limited;
-      throw error;
-    }
-    return { data: readResponse(result.body), usage: result.body.usage ?? null, model: name };
   }
-  throw new Error(`No Gemini model could do it: ${problems.join('; ')}. Try again in a few minutes.`);
+  const error = new Error(`No Gemini model could do it: ${problems.join('; ')}.`);
+  if (waits.length === problems.length) { // every model is used up, so waiting is the only option
+    error.limited = true;
+    error.retryAfter = Math.min(...waits);
+  }
+  throw error;
 }
 
 export async function analyzeWithGemini({
-  videoId, duration, apiKey, model = FALLBACK_MODELS[0], fetchImpl = (...args) => fetch(...args),
+  videoId, duration, apiKey, model = MODELS[0], fetchImpl = (...args) => fetch(...args),
   retryDelay = 5_000, timeout = timeLimit(duration), onProgress = () => {},
 }) {
   const { data, usage, model: used } = await ask({
-    models: [model, ...FALLBACK_MODELS],
+    models: [model, ...MODELS],
     buildBody: (name) => buildRequest(videoId, duration, name),
     apiKey, fetchImpl, retryDelay, timeout, onProgress,
   });
@@ -152,7 +172,7 @@ ${currentIndex >= 0 ? `Part ${currentIndex} is playing. Keep it unless the mood 
 Music parts:
 ${list}`;
   const { data, usage, model } = await ask({
-    models: PAGE_MODELS,
+    models: MODELS,
     buildBody: (name) => ({
       model: name,
       store: false,
