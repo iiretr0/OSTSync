@@ -1,0 +1,13 @@
+{
+  "manifest_version": 3,
+  "name": "Manga Music Director",
+  "version": "0.1.0",
+  "description": "Plays the right part of your YouTube playlist for the manga page you are reading.",
+  "minimum_chrome_version": "116",
+  "permissions": ["sidePanel", "storage", "unlimitedStorage", "scripting", "declarativeNetRequestWithHostAccess"],
+  "host_permissions": ["https://www.youtube.com/*", "https://generativelanguage.googleapis.com/*"],
+  "optional_host_permissions": ["<all_urls>"],
+  "background": { "service_worker": "background.js" },
+  "side_panel": { "default_path": "panel.html" },
+  "action": { "default_title": "Open Manga Music Director" }
+}

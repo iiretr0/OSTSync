@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Manga Music Director</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font: 14px/1.45 system-ui, sans-serif; margin: 0; }
+  /* YouTube: always visible, at least 200x200, nothing on top. */
+  #player { position: sticky; top: 0; z-index: 1; background: #000; }
+  #player iframe { display: block; width: 100%; min-width: 200px; aspect-ratio: 16 / 9; min-height: 200px; border: 0; }
+  main { padding: 12px; display: grid; gap: 12px; }
+  .row { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+  .row input:not([type=file]) { flex: 1; min-width: 120px; }
+  input, button { font: inherit; padding: 5px 9px; }
+  #read { font-weight: 600; padding: 9px; }
+  #status { margin: 0; min-height: 1.45em; }
+  #songs { list-style: none; margin: 0; padding: 0; }
+  #songs > li { padding: 6px 0; border-top: 1px solid #8884; }
+  .note { opacity: .7; }
+  .part { display: flex; gap: 6px; align-items: center; margin: 3px 0; }
+  .part span { flex: 1; }
+  .part.active { background: #fc03; }
+  p { margin: 0; }
+</style>
+<div id="player"></div>
+<main>
+  <p id="status" role="status">Loading the YouTube player…</p>
+  <button id="read" disabled>Start reading</button>
+  <label class="row">Volume <input id="volume" type="range" min="0" max="100" value="70"></label>
+  <form id="load" class="row">
+    <input id="link" aria-label="YouTube playlist or video link" placeholder="YouTube playlist or video link" required>
+    <button>Add</button>
+  </form>
+  <div class="row">
+    <button id="analyze" disabled>Analyze songs</button>
+    <button id="export">Export</button>
+    <button id="import">Import</button>
+    <button id="clear">Clear list</button>
+    <input id="files" type="file" accept=".json" multiple hidden>
+  </div>
+  <ul id="songs"></ul>
+  <details id="settings">
+    <summary>Gemini key</summary>
+    <form id="keyForm" class="row">
+      <input id="key" type="password" aria-label="Gemini API key" placeholder="Gemini API key" autocomplete="off">
+      <button>Save</button>
+    </form>
+    <p class="note">Kept in this browser and sent only to Google. While reading, a picture of the manga page in view is sent to Gemini.</p>
+  </details>
+</main>
+<script type="module" src="panel.js"></script>
+</html>

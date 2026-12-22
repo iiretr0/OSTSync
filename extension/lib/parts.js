@@ -1,0 +1,90 @@
+// Song parts: parsing links and checking what the model returned.
+const END_TOLERANCE = 2; // seconds a final timestamp may overshoot through rounding
+
+export function parseVideoId(input) {
+  const text = String(input ?? '').trim();
+  if (/^[\w-]{11}$/.test(text)) return text;
+  let url;
+  try { url = new URL(text); } catch { return null; }
+  const host = url.hostname.replace(/^(www|m|music)\./, '');
+  let id = null;
+  if (host === 'youtu.be') id = url.pathname.slice(1);
+  else if (host === 'youtube.com') {
+    id = url.searchParams.get('v') ?? url.pathname.match(/^\/(?:embed|shorts|live)\/([^/]+)/)?.[1];
+  }
+  return /^[\w-]{11}$/.test(id ?? '') ? id : null;
+}
+
+/** "1:05" or "1:02:03" -> seconds. Anything else -> NaN. */
+export function parseTime(value) {
+  if (!/^\d+(:[0-5]?\d){1,2}(\.\d+)?$/.test(String(value))) return NaN;
+  return String(value).split(':').reduce((total, n) => total * 60 + Number(n), 0);
+}
+
+/** Drops unusable parts and explains every change, so bad data is never hidden. */
+export function validateParts(rawParts, duration) {
+  if (!(duration > 0)) throw new Error('The real video length is required.');
+  if (!Array.isArray(rawParts)) throw new Error('Expected a list of parts.');
+  const warnings = [];
+  const candidates = [];
+
+  rawParts.forEach((raw, i) => {
+    const name = `Part ${i + 1} (${raw?.start}-${raw?.end})`;
+    const start = parseTime(raw?.start);
+    let end = parseTime(raw?.end);
+    const feeling = String(raw?.feeling ?? '').trim();
+    if (end > duration && end <= duration + END_TOLERANCE) end = duration;
+    let problem = null;
+    if (Number.isNaN(start) || Number.isNaN(end)) problem = 'unreadable time';
+    else if (start >= end) problem = 'it ends before it starts';
+    else if (end > duration) problem = `it goes past the real length (${duration.toFixed(1)}s)`;
+    else if (!Number.isInteger(raw.energy) || raw.energy < 1 || raw.energy > 10) problem = 'energy is not 1-10';
+    else if (!feeling) problem = 'no feeling given';
+    else if (typeof raw.canLoop !== 'boolean') problem = 'no loop answer given';
+    if (problem) warnings.push(`${name} dropped: ${problem}.`);
+    else candidates.push({ start, end, feeling, energy: raw.energy, canLoop: raw.canLoop });
+  });
+
+  candidates.sort((a, b) => a.start - b.start);
+  const parts = [];
+  for (const part of candidates) {
+    const previousEnd = parts.at(-1)?.end ?? 0;
+    if (part.start < previousEnd) {
+      warnings.push(`Part at ${part.start}s dropped: it overlaps the one before it.`);
+      continue;
+    }
+    if (part.start - previousEnd > 5) warnings.push(`Nothing covers ${previousEnd}s-${part.start}s.`);
+    parts.push(part);
+  }
+  if (!parts.length) throw new Error(`No usable parts. ${warnings.join(' ')}`);
+  if (duration - parts.at(-1).end > 5) warnings.push(`Nothing covers ${parts.at(-1).end}s to the end.`);
+  return { parts, warnings };
+}
+
+export function parsePlaylistId(input) {
+  let url;
+  try { url = new URL(String(input ?? '').trim()); } catch { return null; }
+  if (!/^((www|m|music)\.)?youtube\.com$|^youtu\.be$/.test(url.hostname)) return null;
+  const id = url.searchParams.get('list') ?? '';
+  // "RD..." mixes are made for one viewer and cannot be read.
+  return /^[\w-]{12,}$/.test(id) && !id.startsWith('RD') ? id : null;
+}
+
+/** Reads exported songs, or one saved analysis from data/songs. */
+export function importSongs(text) {
+  const data = JSON.parse(text);
+  return (Array.isArray(data) ? data : [data]).map((song) => {
+    const videoId = parseVideoId(song?.videoId);
+    if (!videoId) throw new Error('a song has no valid video ID');
+    const { duration } = song;
+    if (!(duration > 0) || !Array.isArray(song.parts) || !song.parts.length) throw new Error(`${videoId} has no usable parts`);
+    const parts = song.parts.map(({ start, end, feeling, energy, canLoop }) => ({ start, end, feeling, energy, canLoop }))
+      .sort((a, b) => a.start - b.start);
+    parts.forEach((p, i) => {
+      const valid = p.start >= (parts[i - 1]?.end ?? 0) && p.end > p.start && p.end <= duration && typeof p.feeling === 'string'
+        && Number.isInteger(p.energy) && p.energy >= 1 && p.energy <= 10 && typeof p.canLoop === 'boolean';
+      if (!valid) throw new Error(`${videoId}, part ${i + 1} is not valid`);
+    });
+    return { videoId, title: String(song.title ?? videoId), duration, parts, warnings: [], model: song.model };
+  });
+}

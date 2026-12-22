@@ -1,0 +1,163 @@
+// The official YouTube embed, controlled with the IFrame API's messages. Extension pages may not
+// load YouTube's own API script (Chrome blocks remote code), so the messages are sent directly.
+const YOUTUBE = 'https://www.youtube.com';
+const PLAYING = 1;
+const ENDED = 0;
+const FADE_MS = 800;
+export const PLAYER_ERRORS = {
+  2: 'the link is not valid',
+  5: 'YouTube could not play it here',
+  100: 'it is private or was removed',
+  101: 'its owner does not allow embedding',
+  150: 'its owner does not allow embedding',
+  153: 'YouTube did not receive the Referer header (error 153)',
+};
+const PERMANENT_ERRORS = [2, 100, 101, 150];
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+export class Player {
+  info = {};
+  error = null;
+  unplayable = false; // true when trying this video again cannot help
+  volume = 70;
+  level = 70;    // volume right now, during fades
+  active = null; // the option being played, once it has faded in
+  run = 0;       // goes up on each new action, which cancels older ones
+  onEnd = () => {};
+
+  async open(container) {
+    // YouTube requires a Referer, and Chrome sends none from extension pages.
+    const id = chrome.runtime.id;
+    await chrome.declarativeNetRequest.updateSessionRules({
+      removeRuleIds: [1],
+      addRules: [{
+        id: 1,
+        condition: { initiatorDomains: [id], requestDomains: ['www.youtube.com'], resourceTypes: ['sub_frame'] },
+        action: { type: 'modifyHeaders', requestHeaders: [{ header: 'referer', operation: 'set', value: `https://${id}/` }] },
+      }],
+    });
+    this.frame = document.createElement('iframe');
+    this.frame.title = 'YouTube player';
+    this.frame.allow = 'autoplay; encrypted-media; fullscreen';
+    this.frame.src = `${YOUTUBE}/embed/?enablejsapi=1&playsinline=1&origin=${encodeURIComponent(location.origin)}`;
+    addEventListener('message', (event) => this.#receive(event));
+    container.append(this.frame);
+    for (let i = 0; i < 100 && !this.ready; i++) {
+      this.#post({ event: 'listening' });
+      await wait(200);
+    }
+    if (!this.ready) throw new Error('The YouTube player did not load. Check your connection or ad blocker.');
+    this.#command('addEventListener', 'onError');
+    setInterval(() => this.#watchEnd(), 100);
+  }
+
+  #post(message) {
+    this.frame.contentWindow.postMessage(JSON.stringify({ ...message, id: 1, channel: 'widget' }), YOUTUBE);
+  }
+
+  #command(func, ...args) { this.#post({ event: 'command', func, args }); }
+
+  #receive(event) {
+    if (event.source !== this.frame.contentWindow || event.origin !== YOUTUBE) return;
+    let message;
+    try { message = JSON.parse(event.data); } catch { return; }
+    if (message.event === 'onReady') this.ready = true;
+    else if (message.event === 'onError') {
+      this.error = PLAYER_ERRORS[message.info] ?? `YouTube error ${message.info}`;
+      this.unplayable = PERMANENT_ERRORS.includes(message.info);
+    }
+    else if (message.info && typeof message.info === 'object') Object.assign(this.info, message.info);
+  }
+
+  get playing() { return this.info.playerState === PLAYING; }
+
+  async #until(test, timeout, message) {
+    for (const deadline = Date.now() + timeout; Date.now() < deadline; await wait(100)) {
+      if (this.error) throw new Error(this.error);
+      if (test()) return;
+    }
+    throw new Error(message);
+  }
+
+  #reset() { this.error = null; this.unplayable = false; this.active = null; return ++this.run; }
+
+  async readPlaylist(list) {
+    this.#reset();
+    this.info.playlist = null;
+    this.#command('cuePlaylist', { list, listType: 'playlist' });
+    await this.#until(() => this.info.playlist?.length, 20_000, 'The playlist is empty, private or not found.');
+    return [...this.info.playlist];
+  }
+
+  /** Loads a video without playing it, to learn its title and real length. */
+  async inspect(videoId) {
+    this.#reset();
+    this.info.duration = 0;
+    this.#command('cueVideoById', videoId);
+    await this.#until(() => this.info.duration > 0 && this.info.videoData?.video_id === videoId, 20_000, 'YouTube did not give its length');
+    return { duration: this.info.duration, title: this.info.videoData.title || videoId };
+  }
+
+  setVolume(volume) {
+    this.volume = volume;
+    if (this.active) this.#level(volume);
+  }
+
+  #level(volume) { this.level = volume; this.#command('setVolume', volume); }
+
+  async #fade(to, run) {
+    const from = this.level;
+    for (let step = 1; step <= 12 && run === this.run; step++) {
+      this.#level(Math.round(from + ((to - from) * step) / 12));
+      await wait(FADE_MS / 12);
+    }
+  }
+
+  /** Fades out, moves to the part, waits out ads and buffering, fades in. False if replaced. */
+  async play(option) {
+    const run = this.#reset();
+    if (this.playing) await this.#fade(0, run);
+    if (run !== this.run) return false;
+    this.#level(0);
+    const { start } = option.part;
+    if (this.info.videoData?.video_id === option.videoId && this.info.playerState !== ENDED) {
+      this.#command('seekTo', start, true);
+      this.#command('playVideo');
+    } else {
+      this.#command('loadVideoById', option.videoId, start);
+    }
+    this.info.currentTime = -1; // wait for fresh information
+    try {
+      await this.#until(
+        () => run !== this.run
+          || (this.playing && this.info.videoData?.video_id === option.videoId && Math.abs(this.info.currentTime - start) < 10),
+        120_000, 'YouTube did not start. Press play in the player');
+    } catch (error) {
+      if (run !== this.run) return false;
+      this.#level(this.volume);
+      throw error;
+    }
+    if (run !== this.run) return false;
+    await this.#fade(this.volume, run);
+    if (run !== this.run) return false;
+    this.active = option;
+    return true;
+  }
+
+  async stop() {
+    const run = this.#reset();
+    if (this.playing) await this.#fade(0, run);
+    if (run !== this.run) return;
+    this.#command('pauseVideo');
+    this.#level(this.volume);
+  }
+
+  #watchEnd() {
+    const option = this.active;
+    if (!option) return;
+    const nearEnd = this.playing && this.info.currentTime >= option.part.end - FADE_MS / 1000 - 0.5;
+    if (!nearEnd && this.info.playerState !== ENDED) return;
+    this.active = null;
+    this.onEnd(option);
+  }
+}
