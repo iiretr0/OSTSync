@@ -1,5 +1,5 @@
-import { afterEnd, listOptions, sameOption, shouldSwitch } from './lib/director.js';
-import { analyzeWithGemini, readPage } from './lib/gemini.js';
+import { afterEnd, listOptions, pagesToRead, sameOption, shouldSwitch } from './lib/director.js';
+import { analyzeWithGemini, readPages } from './lib/gemini.js';
 import { importSongs, parsePlaylistId, parseVideoId, validateParts } from './lib/parts.js';
 import { Player } from './player.js';
 
@@ -15,17 +15,49 @@ let apiKey = '';
 let queue = [];  // video IDs in playlist order
 let songs = {};  // video ID -> { title, duration, parts, skipped, error }
 let analyzing = false;
-let reading = null; // { tabId, windowId, cache, pending, busy, mood }
+let reading = null; // { tabId, windowId, origin, page, applied, cache, failed, busy, mood }
 let current = null; // the option chosen last
 let since = 0;
+const opened = new Map(); // video ID -> whether the reader opened or closed its parts
 
 const save = () => chrome.storage.local.set({ queue, songs });
 const ready = () => queue.map((id) => songs[id]).filter((song) => song?.parts);
 const unfinished = () => queue.filter((id) => !songs[id]?.parts && !songs[id]?.skipped);
 
+const el = (tag, values) => Object.assign(document.createElement(tag), values);
+const setTone = (element, energy) => element.style.setProperty('--tone', `var(--energy-${energy})`);
+
+/** Draws a song as a row of panels: width is a part's length, color its energy. */
+function fillStrip(strip, videoId, parts) {
+  const isCurrent = (part) => sameOption({ videoId, part }, current);
+  strip.replaceChildren(...parts.map((part) => {
+    const panel = el('i', { className: isCurrent(part) ? 'active' : '' });
+    panel.style.flexGrow = part.end - part.start;
+    setTone(panel, part.energy);
+    return panel;
+  }));
+}
+
+/** The colored area under the video: what is playing, in the color of its energy. */
+function renderStage() {
+  $('now').hidden = !current;
+  if (!current) {
+    $('stage').removeAttribute('style');
+    return;
+  }
+  const { videoId, title, part } = current;
+  $('feeling').textContent = part.feeling;
+  $('song').textContent = $('song').title = title;
+  setTone($('stage'), part.energy);
+  $('stage').style.setProperty('--reach', `${20 + part.energy * 8}%`); // how far the dots spread
+  fillStrip($('score'), videoId, songs[videoId]?.parts ?? [part]);
+}
+
 function render() {
+  renderStage();
   const left = unfinished().length;
   $('analyze').textContent = analyzing ? 'Stop analyzing' : `Analyze songs (${left})`;
+  $('analyze').hidden = !analyzing && !left;
   $('analyze').disabled = !player.ready || !!reading || (!analyzing && !left);
   $('read').textContent = reading ? 'Stop reading' : 'Start reading';
   $('read').disabled = !player.ready || analyzing || (!reading && !ready().length);
@@ -34,23 +66,31 @@ function render() {
   $('songs').replaceChildren(...queue.map((id) => {
     const song = songs[id] ?? {};
     const li = document.createElement('li');
-    li.append(song.title ?? id);
-    const note = document.createElement('div');
-    note.className = 'note';
-    note.textContent = song.skipped ? `Skipped: ${song.skipped}` : song.error ? `Failed: ${song.error}`
-      : song.parts ? '' : song.progress ?? 'Not analyzed yet';
-    li.append(note);
-    for (const part of song.parts ?? []) {
-      const option = { videoId: id, title: song.title ?? id, part };
-      const row = document.createElement('div');
-      row.className = sameOption(option, current) ? 'part active' : 'part';
-      const text = document.createElement('span');
-      text.textContent = `${clock(part.start)}–${clock(part.end)} ${part.feeling} (${part.energy}/10${part.canLoop ? ', loops' : ''})`;
-      const button = Object.assign(document.createElement('button'), { textContent: 'Play', disabled: analyzing });
-      button.onclick = () => playOption(option);
-      row.append(text, button);
-      li.append(row);
+    const name = el('span', { className: 'name', textContent: song.title ?? id });
+    if (!song.parts) {
+      const text = song.skipped ? `Skipped: ${song.skipped}` : song.error ? `Failed: ${song.error}` : song.progress ?? 'Not analyzed yet';
+      li.append(name, el('div', { className: 'note', textContent: text }));
+      return li;
     }
+    const details = el('details', { open: opened.get(id) ?? (current?.videoId === id || queue.length === 1) });
+    const summary = el('summary', { onclick: () => opened.set(id, !details.open) });
+    const strip = el('div', { className: 'strip' });
+    fillStrip(strip, id, song.parts);
+    summary.append(name, strip);
+    const list = el('div', { className: 'parts' });
+    for (const part of song.parts) {
+      const option = { videoId: id, title: song.title ?? id, part };
+      const times = `${clock(part.start)}–${clock(part.end)}`;
+      const button = el('button', { className: sameOption(option, current) ? 'part active' : 'part', disabled: analyzing, onclick: () => playOption(option) });
+      setTone(button, part.energy);
+      button.setAttribute('aria-label', `Play ${times}: ${part.feeling}, energy ${part.energy} of 10`);
+      const text = el('span', { textContent: part.feeling });
+      text.append(el('small', { textContent: `${times}, energy ${part.energy}${part.canLoop ? ', loops' : ''}` }));
+      button.append(text);
+      list.append(button);
+    }
+    details.append(summary, list);
+    li.append(details);
     return li;
   }));
 }
@@ -63,7 +103,7 @@ async function playOption(option) {
   try {
     if (await player.play(option)) {
       since = Date.now();
-      say(`Playing “${option.title}” from ${clock(option.part.start)}${reading?.mood ? `. Page: ${reading.mood}` : ''}`);
+      say(`Playing from ${clock(option.part.start)}.${reading?.mood ? ` This page: ${reading.mood}` : ''}`);
     }
   } catch (error) {
     say(`“${option.title}”: ${error.message}.`);
@@ -172,7 +212,7 @@ $('read').onclick = async () => {
   // Needed to see the page and to follow the reader across chapters. Must come first, while the click counts.
   if (!(await chrome.permissions.request({ origins: ['<all_urls>'] }))) return say('Chrome needs that permission to see the manga page.');
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-  reading = { tabId: tab.id, windowId: tab.windowId, cache: new Map(), pending: null, busy: false, mood: '' };
+  reading = { tabId: tab.id, windowId: tab.windowId, page: null, applied: false, cache: new Map(), failed: new Set(), busy: false, mood: '' };
   render();
   say('Looking for a manga page…');
   try { await inject(tab.id); } catch { stopReading('Chrome does not allow this page. Open a manga page and try again.'); }
@@ -182,6 +222,7 @@ async function stopReading(message) {
   const { tabId } = reading;
   reading = null;
   current = null;
+  $('ahead').textContent = '';
   render();
   say(message);
   chrome.scripting.executeScript({ target: { tabId }, func: () => window.mangaMusicStop?.() }).catch(() => {});
@@ -194,57 +235,121 @@ chrome.tabs.onUpdated.addListener((tabId, change) => { // next chapter
 chrome.tabs.onRemoved.addListener((tabId) => { if (tabId === reading?.tabId) stopReading('The manga tab was closed.'); });
 chrome.runtime.onMessage.addListener((message, sender) => {
   if (message.type !== 'page' || !reading || sender.tab?.id !== reading.tabId) return;
-  reading.pending = message.page; // only the newest page matters
-  handlePages(reading);
+  if (message.page.key !== reading.page?.key) reading.applied = false;
+  reading.page = message.page;
+  reading.origin = new URL(sender.url).origin;
+  applyPage(reading);
+  readAhead(reading);
 });
 
-async function capture({ windowId, tabId }, page) {
-  const tab = await chrome.tabs.get(tabId);
-  if (!tab.active) return null; // never photograph another tab
-  const url = await chrome.tabs.captureVisibleTab(windowId, { format: 'jpeg', quality: 85 });
-  if (!(await chrome.tabs.get(tabId)).active) return null;
-  const bitmap = await createImageBitmap(await (await fetch(url)).blob());
-  const scale = bitmap.width / page.viewWidth;
-  const shrink = Math.min(1, 768 / (Math.max(page.width, page.height) * scale));
-  const canvas = new OffscreenCanvas(Math.round(page.width * scale * shrink), Math.round(page.height * scale * shrink));
-  canvas.getContext('2d').drawImage(bitmap, page.x * scale, page.y * scale, page.width * scale, page.height * scale, 0, 0, canvas.width, canvas.height);
+/** Cuts an area out of an image and shrinks it. Returns a base64 JPEG. */
+async function toJpeg(bitmap, x, y, width, height) {
+  const shrink = Math.min(1, 768 / Math.max(width, height));
+  const canvas = new OffscreenCanvas(Math.max(1, Math.round(width * shrink)), Math.max(1, Math.round(height * shrink)));
+  canvas.getContext('2d').drawImage(bitmap, x, y, width, height, 0, 0, canvas.width, canvas.height);
   const bytes = new Uint8Array(await (await canvas.convertToBlob({ type: 'image/jpeg', quality: 0.8 })).arrayBuffer());
   let binary = '';
   for (let i = 0; i < bytes.length; i += 8192) binary += String.fromCharCode(...bytes.subarray(i, i + 8192));
   return btoa(binary);
 }
 
-async function handlePages(session) {
+async function capture({ windowId, tabId }, page) {
+  if (!(await chrome.tabs.get(tabId)).active) return null; // never photograph another tab
+  const url = await chrome.tabs.captureVisibleTab(windowId, { format: 'jpeg', quality: 85 });
+  if (!(await chrome.tabs.get(tabId)).active) return null;
+  const bitmap = await createImageBitmap(await (await fetch(url)).blob());
+  const scale = bitmap.width / page.viewWidth;
+  return toJpeg(bitmap, page.x * scale, page.y * scale, page.width * scale, page.height * scale);
+}
+
+/** Gets a page that is not on screen yet. */
+async function loadAhead(session, page) {
+  let blob = null;
+  if (/^https?:/.test(page.url)) {
+    try {
+      // Image servers often expect the address of the page showing the image, as the tab itself sends.
+      await chrome.declarativeNetRequest.updateSessionRules({
+        removeRuleIds: [2],
+        addRules: [{
+          id: 2,
+          condition: { initiatorDomains: [chrome.runtime.id], requestDomains: [new URL(page.url).hostname], resourceTypes: ['xmlhttprequest'] },
+          action: { type: 'modifyHeaders', requestHeaders: [{ header: 'referer', operation: 'set', value: `${session.origin}/` }] },
+        }],
+      });
+      const response = await fetch(page.url, { credentials: 'include', signal: AbortSignal.timeout(15_000) });
+      if (response.ok) blob = await response.blob();
+    } catch { /* try copying it from the page */ }
+  }
+  if (!blob) {
+    const copy = await chrome.tabs.sendMessage(session.tabId, { type: 'copy-image', url: page.url });
+    if (!copy) throw new Error('This page cannot be read in advance.');
+    blob = await (await fetch(copy)).blob();
+  }
+  const bitmap = await createImageBitmap(blob);
+  const scale = bitmap.width / page.cssWidth;
+  const screen = page.viewHeight * scale;
+  if (bitmap.height <= screen * 1.5) return toJpeg(bitmap, 0, 0, bitmap.width, bitmap.height);
+  const top = Math.min(page.slice * screen, bitmap.height - 1); // long strip: one screen of it
+  return toJpeg(bitmap, 0, top, bitmap.width, Math.min(screen, bitmap.height - top));
+}
+
+function showAhead({ page, cache, failed }) {
+  const known = page.ahead.filter((next) => cache.has(next.key)).length;
+  const readable = page.ahead.filter((next) => !failed.has(next.key)).length;
+  $('ahead').textContent = readable ? `Next pages ready: ${known} of ${readable}`
+    : 'No upcoming pages can be read here, so pages are read one at a time.';
+}
+
+/** Plays the music for the page in view, if its answer is known. */
+function applyPage(session) {
+  showAhead(session);
+  const result = session.cache.get(session.page.key);
+  if (!result || session.applied) return;
+  session.applied = true;
+  session.mood = result.mood;
+  if (shouldSwitch(current, result.option, (Date.now() - since) / 1000)) playOption(result.option);
+  else say(`Page: ${result.mood}. Keeping the music.`);
+}
+
+async function readAhead(session) {
   if (session.busy) return;
   session.busy = true;
-  while (session.pending && session === reading) {
-    const page = session.pending;
-    session.pending = null;
+  const known = (key) => session.cache.has(key) || session.failed.has(key);
+  while (session === reading && pagesToRead(session.page, known).length) {
+    await wait(Math.max(0, (session.nextRequest ?? 0) - Date.now()));
+    if (session !== reading) break;
+    const { page } = session; // the reader may have moved while waiting
+    const wanted = pagesToRead(page, known);
+    if (!wanted.length) break;
     try {
       const options = listOptions(ready());
       if (!options.length) { stopReading('No playable songs are left.'); break; }
-      let result = session.cache.get(page.key);
-      if (!result) {
-        await wait(Math.max(0, (session.nextRequest ?? 0) - Date.now()));
-        if (session !== reading) break;
-        if (session.pending) continue; // the reader already moved on
-        const image = await capture(session, page);
-        if (!image) continue;
-        session.nextRequest = Date.now() + PAGE_GAP_MS;
-        const answer = await readPage({
-          image, options, apiKey, previousMood: session.mood,
-          currentIndex: options.findIndex((option) => sameOption(option, current)),
-        });
-        result = { mood: answer.mood, option: options[answer.choice] };
-        session.cache.set(page.key, result);
+      const loaded = [];
+      for (const target of wanted) {
+        try {
+          const image = target === page ? await capture(session, page) : await loadAhead(session, target);
+          if (image) loaded.push({ key: target.key, image });
+        } catch (error) {
+          if (target === page) throw error;
+          session.failed.add(target.key);
+        }
       }
       if (session !== reading) break;
-      session.mood = result.mood;
-      if (shouldSwitch(current, result.option, (Date.now() - since) / 1000)) playOption(result.option);
-      else say(`Page: ${result.mood}. Keeping the music.`);
+      if (!loaded.length) {
+        if (!known(page.key)) break; // the manga tab is hidden; it reports again when shown
+        continue;
+      }
+      session.nextRequest = Date.now() + PAGE_GAP_MS;
+      const { pages } = await readPages({
+        images: loaded.map(({ image }) => image), options, apiKey, previousMood: session.mood,
+        currentIndex: options.findIndex((option) => sameOption(option, current)),
+      });
+      loaded.forEach(({ key }, i) => session.cache.set(key, { mood: pages[i].mood, option: options[pages[i].choice] }));
+      if (session === reading) applyPage(session);
     } catch (error) {
-      if (session === reading) say(`${error.message} The music stays as it is.`);
-      if (error.limited) session.nextRequest = Date.now() + Math.min(error.retryAfter, 600) * 1000;
+      if (session === reading && !session.cache.has(session.page.key)) say(`${error.message} The music stays as it is.`);
+      session.nextRequest = Date.now() + (error.limited ? Math.min(error.retryAfter, 600) * 1000 : PAGE_GAP_MS);
+      if (session.page === page) break; // turning the page tries again
     }
   }
   session.busy = false;
@@ -252,7 +357,8 @@ async function handlePages(session) {
 
 // --- Start ---
 
-$('volume').oninput = () => { player.setVolume(Number($('volume').value)); chrome.storage.local.set({ volume: player.volume }); };
+const showVolume = () => $('volume').style.setProperty('--level', `${$('volume').value}%`);
+$('volume').oninput = () => { showVolume(); player.setVolume(Number($('volume').value)); chrome.storage.local.set({ volume: player.volume }); };
 $('keyForm').onsubmit = async (event) => {
   event.preventDefault();
   apiKey = $('key').value.trim();
@@ -266,6 +372,7 @@ await chrome.storage.local.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' }); 
 ({ apiKey = '', queue = [], songs = {} } = await chrome.storage.local.get(['apiKey', 'queue', 'songs']));
 const { volume = 70 } = await chrome.storage.local.get('volume');
 $('volume').value = player.volume = player.level = volume;
+showVolume();
 for (const song of Object.values(songs)) delete song.progress; // left over from an interruption
 $('settings').open = !apiKey;
 render();
