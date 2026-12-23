@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { afterEnd, listOptions, shouldSwitch } from '../extension/lib/director.js';
-import { readPage } from '../extension/lib/gemini.js';
+import { afterEnd, listOptions, pagesToRead, shouldSwitch } from '../extension/lib/director.js';
+import { readPages } from '../extension/lib/gemini.js';
 import { importSongs, parsePlaylistId } from '../extension/lib/parts.js';
 
 const part = (start, energy, canLoop = true) => ({ start, end: start + 30, feeling: 'calm', energy, canLoop });
@@ -37,9 +37,27 @@ test('imports exported songs and refuses broken ones', () => {
   assert.throws(() => importSongs(JSON.stringify({ ...songs[0], duration: 50 })), /part 2 is not valid/);
 });
 
-test('refuses a music choice that does not exist', async () => {
-  const answer = (choice) => async () => Response.json({ status: 'completed', steps: [
-    { type: 'model_output', content: [{ type: 'text', text: JSON.stringify({ mood: 'tense', energy: 7, choice }) }] }] });
-  assert.equal((await readPage({ image: 'x', options, apiKey: 'k', fetchImpl: answer(2) })).choice, 2);
-  await assert.rejects(readPage({ image: 'x', options, apiKey: 'k', fetchImpl: answer(9) }), /does not exist/);
+test('reads several pages in one request and refuses bad answers', async () => {
+  let sent;
+  const answer = (...choices) => async (url, { body }) => {
+    sent = JSON.parse(body);
+    const pages = choices.map((choice) => ({ mood: 'tense', energy: 7, choice }));
+    return Response.json({ status: 'completed', steps: [{ type: 'model_output', content: [{ type: 'text', text: JSON.stringify({ pages }) }] }] });
+  };
+  const args = { images: ['a', 'b'], options, apiKey: 'k' };
+  assert.deepEqual((await readPages({ ...args, fetchImpl: answer(2, 0) })).pages.map((p) => p.choice), [2, 0]);
+  assert.deepEqual(sent.input.map((item) => item.type), ['image', 'image', 'text']);
+  await assert.rejects(readPages({ ...args, fetchImpl: answer(2, 9) }), /does not exist/);
+  await assert.rejects(readPages({ ...args, fetchImpl: answer(2) }), /every page/);
+});
+
+test('asks about pages in groups', () => {
+  const page = { key: '1', ahead: ['2', '3', '4'].map((key) => ({ key })) };
+  const ask = (...known) => pagesToRead(page, (key) => known.includes(key)).map((p) => p.key);
+  assert.deepEqual(ask(), ['1', '2', '3', '4']);
+  assert.deepEqual(ask('1', '2', '3'), []); // one missing, far away: wait
+  assert.deepEqual(ask('1', '2'), ['3', '4']);
+  assert.deepEqual(ask('1', '3', '4'), ['2']);
+  assert.deepEqual(ask('2', '3', '4'), ['1']);
+  assert.deepEqual(ask('1', '2', '3', '4'), []);
 });

@@ -149,26 +149,37 @@ export async function analyzeWithGemini({
   return { rawParts: data.parts, usage, model: used };
 }
 
-const PAGE_SCHEMA = {
+const PAGES_SCHEMA = {
   type: 'object',
   properties: {
-    mood: { type: 'string', description: 'Mood of the scene in 2-6 words' },
-    energy: { type: 'integer', minimum: 1, maximum: 10 },
-    choice: { type: 'integer', description: 'Number of the best music part' },
+    pages: {
+      type: 'array',
+      description: 'One entry per page image, in the same order',
+      items: {
+        type: 'object',
+        properties: {
+          mood: { type: 'string', description: 'Mood of the scene in 2-6 words' },
+          energy: { type: 'integer', minimum: 1, maximum: 10 },
+          choice: { type: 'integer', description: 'Number of the best music part' },
+        },
+        required: ['mood', 'energy', 'choice'],
+      },
+    },
   },
-  required: ['mood', 'energy', 'choice'],
+  required: ['pages'],
 };
 
-/** Reads one manga page (base64 JPEG) and picks a music part. `options` come from listOptions(). */
-export async function readPage({
-  image, options, currentIndex = -1, previousMood = '', apiKey, fetchImpl = (...args) => fetch(...args),
-  retryDelay = 1_000, timeout = 20_000, onProgress = () => {},
+/** Reads manga pages in order (base64 JPEGs) and picks a music part for each. `options` come from listOptions(). */
+export async function readPages({
+  images, options, currentIndex = -1, previousMood = '', apiKey, fetchImpl = (...args) => fetch(...args),
+  retryDelay = 1_000, timeout = 30_000, onProgress = () => {},
 }) {
   const list = options.map((o, i) => `${i}. "${o.title}": ${o.part.feeling}, energy ${o.part.energy}/10`).join('\n');
-  const text = `You choose background music for someone reading this manga page.
-Judge the mood of the scene from the drawing and any dialogue, then choose the best music part by number.
-${previousMood ? `The previous page felt: ${previousMood}.` : ''}
-${currentIndex >= 0 ? `Part ${currentIndex} is playing. Keep it unless the mood has clearly changed.` : ''}
+  const text = `You choose background music for someone reading manga. Above are ${images.length} page image(s) in reading order.
+For each page, judge the mood of the scene from the drawing and any dialogue, then choose the best music part by number.
+Keep the same part from page to page unless the mood clearly changes.
+${previousMood ? `The page before these felt: ${previousMood}.` : ''}
+${currentIndex >= 0 ? `Part ${currentIndex} is playing now.` : ''}
 Music parts:
 ${list}`;
   const { data, usage, model } = await ask({
@@ -176,11 +187,13 @@ ${list}`;
     buildBody: (name) => ({
       model: name,
       store: false,
-      input: [{ type: 'image', data: image, mime_type: 'image/jpeg' }, { type: 'text', text }],
-      response_format: { type: 'text', mime_type: 'application/json', schema: PAGE_SCHEMA },
+      input: [...images.map((data) => ({ type: 'image', data, mime_type: 'image/jpeg' })), { type: 'text', text }],
+      response_format: { type: 'text', mime_type: 'application/json', schema: PAGES_SCHEMA },
     }),
     apiKey, fetchImpl, retryDelay, timeout, onProgress,
   });
-  if (!options[data.choice] || !(data.energy >= 1 && data.energy <= 10)) throw new Error('Gemini chose a part that does not exist.');
-  return { mood: String(data.mood), energy: data.energy, choice: data.choice, usage, model };
+  const pages = data.pages ?? [];
+  if (pages.length !== images.length) throw new Error('Gemini did not answer for every page.');
+  if (pages.some((page) => !options[page.choice] || !(page.energy >= 1 && page.energy <= 10))) throw new Error('Gemini chose a part that does not exist.');
+  return { pages: pages.map(({ mood, energy, choice }) => ({ mood: String(mood), energy, choice })), usage, model };
 }

@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Manga Music Director",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "Plays the right part of your YouTube playlist for the manga page you are reading.",
   "minimum_chrome_version": "116",
   "permissions": ["sidePanel", "storage", "unlimitedStorage", "scripting", "declarativeNetRequestWithHostAccess"],

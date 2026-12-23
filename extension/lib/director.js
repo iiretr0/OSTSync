@@ -20,3 +20,13 @@ export function afterEnd(current, options) {
   const distance = (o) => Math.abs(o.part.energy - current.part.energy) + (o.videoId === current.videoId ? 0 : 0.5);
   return options.filter((o) => o.part.canLoop).sort((a, b) => distance(a) - distance(b))[0] ?? current;
 }
+
+/**
+ * Which pages to send next: the one in view if it is unknown, plus unknown upcoming ones.
+ * Waits until two are missing (or the very next one is), so pages travel together and save requests.
+ */
+export function pagesToRead(page, known) {
+  const missing = page.ahead.filter((next) => !known(next.key));
+  if (!known(page.key)) return [page, ...missing];
+  return missing.length >= 2 || (missing.length && missing[0] === page.ahead[0]) ? missing : [];
+}

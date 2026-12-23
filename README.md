@@ -4,7 +4,7 @@ A Chrome extension that plays the right part of your YouTube playlist for the ma
 
 1. It lists the songs in a public YouTube playlist.
 2. Gemini splits each song into parts (time, feeling, energy, can it loop). Each song is analyzed once.
-3. While you read, Gemini looks at the page in view and picks the best part. Music fades between parts.
+3. While you read, Gemini looks at the page in view and the next 3, and picks the best part for each. Music fades between parts.
 
 ## Install
 
@@ -24,13 +24,14 @@ A Chrome extension that plays the right part of your YouTube playlist for the ma
 ## Privacy
 
 - Your key and song parts stay in your browser. The key is sent only to Google.
-- While reading, a picture of the manga page in view is sent to Gemini. On Gemini's free tier, Google may use it to improve its products.
+- While reading, pictures of the manga page in view and the next 3 are sent to Gemini. On Gemini's free tier, Google may use it to improve its products.
 
 ## Limits
 
 - Each Gemini model has its own free request limits. When one is used up, the next model is tried.
 - Gemini's free tier allows 8 hours of YouTube video per day, and public videos only.
 - Private, removed or non-embeddable videos are skipped.
+- Reading ahead needs a site that already lists its next pages, such as a scrolling reader. Elsewhere, pages are read one at a time.
 - Readers that show pages inside a frame from another site are not supported yet.
 
 ## Development
