@@ -70,7 +70,7 @@
   }
   const moved = () => { clearTimeout(timer); timer = setTimeout(check, SETTLE_MS); };
   const turned = () => { turns++; moved(); };
-  const changed = () => { timer ??= setTimeout(check, SETTLE_MS); };
+  const changed = () => { if (document.visibilityState === 'visible') timer ??= setTimeout(check, SETTLE_MS); };
 
   const stop = new AbortController();
   const on = (target, type, handler) => target.addEventListener(type, handler, { capture: true, passive: true, signal: stop.signal });

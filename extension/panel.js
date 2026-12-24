@@ -5,6 +5,7 @@ import { Player } from './player.js';
 
 const $ = (id) => document.getElementById(id);
 const PAGE_GAP_MS = 5_000; // at most one page request per 5 seconds
+const AHEAD_WAIT_MS = 2_000; // how long the page in view waits for upcoming pages to load
 const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 const waitText = (s) => (s >= 3600 ? `about ${Math.ceil(s / 3600)} hours` : `about ${Math.ceil(s / 60)} minutes`);
 const say = (text) => { $('status').textContent = text; };
@@ -19,6 +20,7 @@ let reading = null; // { tabId, windowId, origin, page, applied, cache, failed, 
 let current = null; // the option chosen last
 let since = 0;
 const opened = new Map(); // video ID -> whether the reader opened or closed its parts
+const rows = new Map(); // video ID -> its drawn row, and what the row was drawn from
 
 const save = () => chrome.storage.local.set({ queue, songs });
 const ready = () => queue.map((id) => songs[id]).filter((song) => song?.parts);
@@ -53,6 +55,49 @@ function renderStage() {
   fillStrip($('score'), videoId, songs[videoId]?.parts ?? [part]);
 }
 
+function drawSong(id, open) {
+  const song = songs[id] ?? {};
+  const li = document.createElement('li');
+  const name = el('span', { className: 'name', textContent: song.title ?? id });
+  if (!song.parts) {
+    const text = song.skipped ? `Skipped: ${song.skipped}` : song.error ? `Failed: ${song.error}` : song.progress ?? 'Not analyzed yet';
+    li.append(name, el('div', { className: 'note', textContent: text }));
+    return li;
+  }
+  const details = el('details', { open });
+  const summary = el('summary', { onclick: () => opened.set(id, !details.open) });
+  const strip = el('div', { className: 'strip' });
+  fillStrip(strip, id, song.parts);
+  summary.append(name, strip);
+  const list = el('div', { className: 'parts' });
+  for (const part of song.parts) {
+    const option = { videoId: id, title: song.title ?? id, part };
+    const times = `${clock(part.start)}–${clock(part.end)}`;
+    const button = el('button', { className: sameOption(option, current) ? 'part active' : 'part', disabled: analyzing, onclick: () => playOption(option) });
+    setTone(button, part.energy);
+    button.setAttribute('aria-label', `Play ${times}: ${part.feeling}, energy ${part.energy} of 10`);
+    const text = el('span', { textContent: part.feeling });
+    text.append(el('small', { textContent: `${times}, energy ${part.energy}${part.canLoop ? ', loops' : ''}` }));
+    button.append(text);
+    list.append(button);
+  }
+  details.append(summary, list);
+  li.append(details);
+  return li;
+}
+
+/** The song's row, drawn again only when something it shows has changed. Songs are replaced, never edited. */
+function songRow(id) {
+  const playing = current?.videoId === id ? current.part.start : null;
+  const open = opened.get(id) ?? (playing !== null || queue.length === 1);
+  const from = [songs[id], playing, open, analyzing];
+  const row = rows.get(id);
+  if (row?.from.every((value, i) => value === from[i])) return row.li;
+  const li = drawSong(id, open);
+  rows.set(id, { from, li });
+  return li;
+}
+
 function render() {
   renderStage();
   const left = unfinished().length;
@@ -63,36 +108,10 @@ function render() {
   $('read').disabled = !player.ready || analyzing || (!reading && !ready().length);
   $('load').querySelector('button').disabled = !player.ready || analyzing || !!reading;
   $('clear').disabled = $('import').disabled = analyzing || !!reading;
-  $('songs').replaceChildren(...queue.map((id) => {
-    const song = songs[id] ?? {};
-    const li = document.createElement('li');
-    const name = el('span', { className: 'name', textContent: song.title ?? id });
-    if (!song.parts) {
-      const text = song.skipped ? `Skipped: ${song.skipped}` : song.error ? `Failed: ${song.error}` : song.progress ?? 'Not analyzed yet';
-      li.append(name, el('div', { className: 'note', textContent: text }));
-      return li;
-    }
-    const details = el('details', { open: opened.get(id) ?? (current?.videoId === id || queue.length === 1) });
-    const summary = el('summary', { onclick: () => opened.set(id, !details.open) });
-    const strip = el('div', { className: 'strip' });
-    fillStrip(strip, id, song.parts);
-    summary.append(name, strip);
-    const list = el('div', { className: 'parts' });
-    for (const part of song.parts) {
-      const option = { videoId: id, title: song.title ?? id, part };
-      const times = `${clock(part.start)}–${clock(part.end)}`;
-      const button = el('button', { className: sameOption(option, current) ? 'part active' : 'part', disabled: analyzing, onclick: () => playOption(option) });
-      setTone(button, part.energy);
-      button.setAttribute('aria-label', `Play ${times}: ${part.feeling}, energy ${part.energy} of 10`);
-      const text = el('span', { textContent: part.feeling });
-      text.append(el('small', { textContent: `${times}, energy ${part.energy}${part.canLoop ? ', loops' : ''}` }));
-      button.append(text);
-      list.append(button);
-    }
-    details.append(summary, list);
-    li.append(details);
-    return li;
-  }));
+  const drawn = queue.map(songRow);
+  const shown = $('songs').children;
+  if (drawn.length !== shown.length) $('songs').replaceChildren(...drawn);
+  else drawn.forEach((li, i) => { if (shown[i] !== li) shown[i].replaceWith(li); });
 }
 
 async function playOption(option) {
@@ -212,7 +231,7 @@ $('read').onclick = async () => {
   // Needed to see the page and to follow the reader across chapters. Must come first, while the click counts.
   if (!(await chrome.permissions.request({ origins: ['<all_urls>'] }))) return say('Chrome needs that permission to see the manga page.');
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-  reading = { tabId: tab.id, windowId: tab.windowId, page: null, applied: false, cache: new Map(), failed: new Set(), busy: false, mood: '' };
+  reading = { tabId: tab.id, windowId: tab.windowId, page: null, applied: false, cache: new Map(), failed: new Set(), loading: new Map(), hosts: new Set(), busy: false, mood: '' };
   render();
   say('Looking for a manga page…');
   try { await inject(tab.id); } catch { stopReading('Chrome does not allow this page. Open a manga page and try again.'); }
@@ -259,38 +278,64 @@ async function capture({ windowId, tabId }, page) {
   if (!(await chrome.tabs.get(tabId)).active) return null;
   const bitmap = await createImageBitmap(await (await fetch(url)).blob());
   const scale = bitmap.width / page.viewWidth;
-  return toJpeg(bitmap, page.x * scale, page.y * scale, page.width * scale, page.height * scale);
+  const image = await toJpeg(bitmap, page.x * scale, page.y * scale, page.width * scale, page.height * scale);
+  bitmap.close();
+  return image;
 }
 
-/** Gets a page that is not on screen yet. */
-async function loadAhead(session, page) {
-  let blob = null;
-  if (/^https?:/.test(page.url)) {
+/** Image servers often expect the address of the page showing the image, as the tab itself sends. */
+async function sendReferer(session, pages) {
+  const hosts = pages.filter((page) => /^https?:/.test(page.url)).map((page) => new URL(page.url).hostname);
+  if (session.refererFor === session.origin && hosts.every((host) => session.hosts.has(host))) return;
+  for (const host of hosts) session.hosts.add(host);
+  if (!session.hosts.size) return;
+  const { origin } = session;
+  try {
+    await chrome.declarativeNetRequest.updateSessionRules({
+      removeRuleIds: [2],
+      addRules: [{
+        id: 2,
+        condition: { initiatorDomains: [chrome.runtime.id], requestDomains: [...session.hosts], resourceTypes: ['xmlhttprequest'] },
+        action: { type: 'modifyHeaders', requestHeaders: [{ header: 'referer', operation: 'set', value: `${origin}/` }] },
+      }],
+    });
+    session.refererFor = origin;
+  } catch { /* many servers do not need it */ }
+}
+
+async function download(session, url) {
+  if (/^https?:/.test(url)) {
     try {
-      // Image servers often expect the address of the page showing the image, as the tab itself sends.
-      await chrome.declarativeNetRequest.updateSessionRules({
-        removeRuleIds: [2],
-        addRules: [{
-          id: 2,
-          condition: { initiatorDomains: [chrome.runtime.id], requestDomains: [new URL(page.url).hostname], resourceTypes: ['xmlhttprequest'] },
-          action: { type: 'modifyHeaders', requestHeaders: [{ header: 'referer', operation: 'set', value: `${session.origin}/` }] },
-        }],
-      });
-      const response = await fetch(page.url, { credentials: 'include', signal: AbortSignal.timeout(15_000) });
-      if (response.ok) blob = await response.blob();
+      const response = await fetch(url, { credentials: 'include', cache: 'force-cache', signal: AbortSignal.timeout(15_000) });
+      if (response.ok) return await response.blob();
     } catch { /* try copying it from the page */ }
   }
-  if (!blob) {
-    const copy = await chrome.tabs.sendMessage(session.tabId, { type: 'copy-image', url: page.url });
-    if (!copy) throw new Error('This page cannot be read in advance.');
-    blob = await (await fetch(copy)).blob();
-  }
-  const bitmap = await createImageBitmap(blob);
-  const scale = bitmap.width / page.cssWidth;
-  const screen = page.viewHeight * scale;
+  const copy = await chrome.tabs.sendMessage(session.tabId, { type: 'copy-image', url });
+  if (!copy) throw new Error('This page cannot be read in advance.');
+  return (await fetch(copy)).blob();
+}
+
+/** Cuts an upcoming page out of its image. */
+function cutPage(bitmap, page) {
+  const screen = page.viewHeight * (bitmap.width / page.cssWidth);
   if (bitmap.height <= screen * 1.5) return toJpeg(bitmap, 0, 0, bitmap.width, bitmap.height);
   const top = Math.min(page.slice * screen, bitmap.height - 1); // long strip: one screen of it
   return toJpeg(bitmap, 0, top, bitmap.width, Math.min(screen, bitmap.height - top));
+}
+
+/** Starts loading upcoming pages, all at once. Screens of one long strip share a single download. */
+async function loadAhead(session, pages) {
+  const { loading } = session;
+  for (const key of loading.keys()) if (!pages.some((page) => page.key === key)) loading.delete(key); // skipped by the reader
+  await sendReferer(session, pages);
+  const images = new Map(); // address -> the pages in it
+  for (const page of pages) if (!loading.has(page.key)) images.set(page.url, [...(images.get(page.url) ?? []), page]);
+  for (const [url, inside] of images) {
+    const bitmap = download(session, url).then((blob) => createImageBitmap(blob));
+    const cuts = inside.map((page) => bitmap.then((loaded) => cutPage(loaded, page)));
+    inside.forEach((page, i) => loading.set(page.key, cuts[i].catch(() => null)));
+    Promise.allSettled(cuts).then(() => bitmap.then((loaded) => loaded.close(), () => {})); // decoded images are large
+  }
 }
 
 function showAhead({ page, cache, failed }) {
@@ -324,16 +369,16 @@ async function readAhead(session) {
     try {
       const options = listOptions(ready());
       if (!options.length) { stopReading('No playable songs are left.'); break; }
-      const loaded = [];
-      for (const target of wanted) {
-        try {
-          const image = target === page ? await capture(session, page) : await loadAhead(session, target);
-          if (image) loaded.push({ key: target.key, image });
-        } catch (error) {
-          if (target === page) throw error;
-          session.failed.add(target.key);
-        }
-      }
+      const ahead = wanted.filter((target) => target !== page);
+      const [image] = await Promise.all([wanted.includes(page) ? capture(session, page) : null, loadAhead(session, ahead)]);
+      const loaded = image ? [{ key: page.key, image }] : [];
+      // A slow upcoming page must not hold up the page in view. It goes along next time.
+      const late = image ? wait(AHEAD_WAIT_MS) : new Promise(() => {});
+      const images = await Promise.all(ahead.map(({ key }) => Promise.race([session.loading.get(key), late])));
+      ahead.forEach(({ key }, i) => {
+        if (images[i]) loaded.push({ key, image: images[i] });
+        else if (images[i] === null) { session.failed.add(key); session.loading.delete(key); }
+      });
       if (session !== reading) break;
       if (!loaded.length) {
         if (!known(page.key)) break; // the manga tab is hidden; it reports again when shown
@@ -344,7 +389,10 @@ async function readAhead(session) {
         images: loaded.map(({ image }) => image), options, apiKey, previousMood: session.mood,
         currentIndex: options.findIndex((option) => sameOption(option, current)),
       });
-      loaded.forEach(({ key }, i) => session.cache.set(key, { mood: pages[i].mood, option: options[pages[i].choice] }));
+      loaded.forEach(({ key }, i) => {
+        session.cache.set(key, { mood: pages[i].mood, option: options[pages[i].choice] });
+        session.loading.delete(key);
+      });
       if (session === reading) applyPage(session);
     } catch (error) {
       if (session === reading && !session.cache.has(session.page.key)) say(`${error.message} The music stays as it is.`);
@@ -358,7 +406,8 @@ async function readAhead(session) {
 // --- Start ---
 
 const showVolume = () => $('volume').style.setProperty('--level', `${$('volume').value}%`);
-$('volume').oninput = () => { showVolume(); player.setVolume(Number($('volume').value)); chrome.storage.local.set({ volume: player.volume }); };
+$('volume').oninput = () => { showVolume(); player.setVolume(Number($('volume').value)); };
+$('volume').onchange = () => chrome.storage.local.set({ volume: player.volume }); // once, when the slider is let go
 $('keyForm').onsubmit = async (event) => {
   event.preventDefault();
   apiKey = $('key').value.trim();

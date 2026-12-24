@@ -174,13 +174,17 @@ export async function readPages({
   images, options, currentIndex = -1, previousMood = '', apiKey, fetchImpl = (...args) => fetch(...args),
   retryDelay = 1_000, timeout = 30_000, onProgress = () => {},
 }) {
-  const list = options.map((o, i) => `${i}. "${o.title}": ${o.part.feeling}, energy ${o.part.energy}/10`).join('\n');
+  // Each title is written once, above its parts: with a long playlist this list is most of the request.
+  const list = options.map((o, i) => {
+    const heading = o.videoId === options[i - 1]?.videoId ? '' : `"${o.title}"\n`;
+    return `${heading}${i}. ${o.part.feeling}, energy ${o.part.energy}`;
+  }).join('\n');
   const text = `You choose background music for someone reading manga. Above are ${images.length} page image(s) in reading order.
 For each page, judge the mood of the scene from the drawing and any dialogue, then choose the best music part by number.
 Keep the same part from page to page unless the mood clearly changes.
 ${previousMood ? `The page before these felt: ${previousMood}.` : ''}
 ${currentIndex >= 0 ? `Part ${currentIndex} is playing now.` : ''}
-Music parts:
+Music parts, listed under their song's title, with energy from 1 to 10:
 ${list}`;
   const { data, usage, model } = await ask({
     models: MODELS,

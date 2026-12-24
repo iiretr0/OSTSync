@@ -22,6 +22,7 @@ export class Player {
   volume = 70;
   level = 70;    // volume right now, during fades
   active = null; // the option being played, once it has faded in
+  watch = null;  // timer that looks for the end of the active part
   run = 0;       // goes up on each new action, which cancels older ones
   onEnd = () => {};
 
@@ -48,7 +49,6 @@ export class Player {
     }
     if (!this.ready) throw new Error('The YouTube player did not load. Check your connection or ad blocker.');
     this.#command('addEventListener', 'onError');
-    setInterval(() => this.#watchEnd(), 100);
   }
 
   #post(message) {
@@ -79,7 +79,13 @@ export class Player {
     throw new Error(message);
   }
 
-  #reset() { this.error = null; this.unplayable = false; this.active = null; return ++this.run; }
+  #setActive(option) {
+    this.active = option;
+    clearInterval(this.watch);
+    if (option) this.watch = setInterval(() => this.#watchEnd(), 100);
+  }
+
+  #reset() { this.error = null; this.unplayable = false; this.#setActive(null); return ++this.run; }
 
   async readPlaylist(list) {
     this.#reset();
@@ -140,7 +146,7 @@ export class Player {
     if (run !== this.run) return false;
     await this.#fade(this.volume, run);
     if (run !== this.run) return false;
-    this.active = option;
+    this.#setActive(option);
     return true;
   }
 
@@ -154,10 +160,9 @@ export class Player {
 
   #watchEnd() {
     const option = this.active;
-    if (!option) return;
     const nearEnd = this.playing && this.info.currentTime >= option.part.end - FADE_MS / 1000 - 0.5;
     if (!nearEnd && this.info.playerState !== ENDED) return;
-    this.active = null;
+    this.#setActive(null);
     this.onEnd(option);
   }
 }

@@ -47,6 +47,7 @@ test('reads several pages in one request and refuses bad answers', async () => {
   const args = { images: ['a', 'b'], options, apiKey: 'k' };
   assert.deepEqual((await readPages({ ...args, fetchImpl: answer(2, 0) })).pages.map((p) => p.choice), [2, 0]);
   assert.deepEqual(sent.input.map((item) => item.type), ['image', 'image', 'text']);
+  assert.match(sent.input[2].text, /"A"\n0\. calm, energy 2\n1\. calm, energy 5\n2\. calm, energy 9\n"B"\n3\. calm, energy 5$/);
   await assert.rejects(readPages({ ...args, fetchImpl: answer(2, 9) }), /does not exist/);
   await assert.rejects(readPages({ ...args, fetchImpl: answer(2) }), /every page/);
 });
