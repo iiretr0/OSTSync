@@ -1,5 +1,5 @@
 // Rules for choosing and changing music. No browser code here, so it is easy to test.
-const MIN_PLAY_SECONDS = 15;
+export const MIN_PLAY_SECONDS = 15;
 const BIG_ENERGY_CHANGE = 4;
 
 export function listOptions(songs) {
@@ -8,12 +8,30 @@ export function listOptions(songs) {
 
 export const sameOption = (a, b) => !!a && !!b && a.videoId === b.videoId && a.part.start === b.part.start;
 
-/** Avoids jumpy music: a fresh part only gives way to a big change of energy. */
-export function shouldSwitch(current, next, playedSeconds) {
-  if (!current) return true;
-  if (sameOption(current, next)) return false;
-  return playedSeconds >= MIN_PLAY_SECONDS || Math.abs(current.part.energy - next.part.energy) >= BIG_ENERGY_CHANGE;
+/** Avoids jumpy music: seconds until a fresh part gives way to `next`. A big change of energy never waits. */
+export function cooldownLeft(current, next, playedSeconds) {
+  if (!current || Math.abs(current.part.energy - next.part.energy) >= BIG_ENERGY_CHANGE) return 0;
+  return Math.max(0, MIN_PLAY_SECONDS - playedSeconds);
 }
+
+export const shouldSwitch = (current, next, playedSeconds) => !sameOption(current, next) && cooldownLeft(current, next, playedSeconds) === 0;
+
+/** Moods the reader can choose by hand, as energy. */
+export const MOODS = { calm: 2, tense: 5, intense: 9 };
+const QUIET = 3; // when nothing is known about the page
+
+/**
+ * The part closest to an energy, for when Gemini does not choose. Parts that can loop come first, because this
+ * part may play for long. Equally close: the one playing now, then the first in the list. Null without parts.
+ */
+export function closestPart(options, energy = QUIET, current = null) {
+  const loops = options.filter((o) => o.part.canLoop);
+  const distance = (o) => Math.abs(o.part.energy - energy) - (sameOption(o, current) ? 0.5 : 0);
+  return (loops.length ? loops : options).toSorted((a, b) => distance(a) - distance(b))[0] ?? null;
+}
+
+/** What to play for a page's answer. Its song may have turned out to be unplayable since. */
+export const playableChoice = ({ option, energy }, options) => options.find((o) => sameOption(o, option)) ?? closestPart(options, energy);
 
 /** When a part that cannot loop ends: the closest loopable part, same song first. */
 export function afterEnd(current, options) {

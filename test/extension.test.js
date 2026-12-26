@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { imageSites, siteName, sitePattern } from '../extension/lib/access.js';
-import { afterEnd, listOptions, pagesToRead, shouldSwitch } from '../extension/lib/director.js';
+import { afterEnd, closestPart, cooldownLeft, listOptions, pagesToRead, playableChoice, shouldSwitch } from '../extension/lib/director.js';
 import { readPages } from '../extension/lib/gemini.js';
 import { checkEdits, countSaved, importSongs, isOld, parsePlaylistId, sizeText, timeText } from '../extension/lib/parts.js';
 
@@ -151,4 +151,53 @@ test('edited songs can still be exported and imported', () => {
   assert.deepEqual(song.parts[0], { start: 0, end: 30.5, feeling: 'sad', energy: 3, canLoop: true });
   assert.equal(song.edited, true);
   assert.equal(importSongs(JSON.stringify(songs[0]))[0].edited, undefined); // files from before still work
+});
+
+test('the cooldown counts down, and a jump of 4 in energy skips it', () => {
+  const at = (energy, start = 0) => ({ videoId: 'x', part: part(start, energy) });
+  assert.equal(cooldownLeft(at(5), at(8, 30), 6), 9);
+  assert.equal(cooldownLeft(at(5), at(8, 30), 15), 0);
+  assert.equal(cooldownLeft(at(5), at(8, 30), 99), 0);
+  assert.equal(cooldownLeft(at(5), at(9, 30), 0), 0);
+  assert.equal(cooldownLeft(at(5), at(1, 30), 0), 0);
+  assert.equal(cooldownLeft(null, at(5), 0), 0);
+  assert.equal(shouldSwitch(at(5), at(8, 30), 14.9), false);
+  assert.equal(shouldSwitch(at(5), at(9, 30), 0), true);
+});
+
+test('finds music without Gemini', () => {
+  assert.equal(closestPart(options, 9), options[2]);
+  assert.equal(closestPart(options, 5), options[3]); // options[1] is as close, but cannot loop
+  assert.equal(closestPart(options), options[0]); // nothing known: quiet
+  assert.equal(closestPart([options[1]], 1), options[1]); // better than silence
+  assert.equal(closestPart([], 5), null);
+});
+
+test('settles ties by what is playing, then by the order of the list', () => {
+  const twins = listOptions(['c', 'd', 'e'].map((videoId) => ({ videoId, parts: [part(0, 5)] })));
+  assert.equal(closestPart(twins, 5), twins[0]);
+  assert.equal(closestPart(twins, 5, twins[1]), twins[1]);
+  assert.equal(closestPart([...twins, ...listOptions([{ videoId: 'f', parts: [part(0, 6)] }])], 6, twins[1]).videoId, 'f'); // closer wins
+  const ending = { videoId: 'z', part: part(0, 5, false) };
+  assert.equal(afterEnd(ending, twins), twins[0]);
+  assert.equal(afterEnd({ ...ending, videoId: 'd' }, twins), twins[1]); // same song first
+  assert.equal(afterEnd(ending, [ending]), ending);
+});
+
+test('replaces a chosen part whose song cannot be played any more', () => {
+  assert.equal(playableChoice({ option: options[2], energy: 9 }, options), options[2]);
+  const left = options.filter((o) => o.videoId !== 'aaaaaaaaaaa');
+  assert.equal(playableChoice({ option: options[2], energy: 9 }, left), left[0]);
+  assert.equal(playableChoice({ option: options[2], energy: 9 }, []), null);
+});
+
+test('counts every request, also those to backup models', async () => {
+  const asked = [];
+  const reply = { status: 'completed', steps: [{ type: 'model_output', content: [{ type: 'text', text: '{"pages":[{"mood":"calm","energy":2,"choice":0}]}' }] }] };
+  const fetchImpl = async (url, { body }) => (JSON.parse(body).model.includes('lite') ? Response.json({ error: { message: 'retry in 60s' } }, { status: 429 }) : Response.json(reply));
+  const args = { images: ['a'], options, apiKey: 'counting', fetchImpl, onRequest: (name) => asked.push(name) };
+  const { model } = await readPages(args);
+  assert.equal(model, 'gemini-3.6-flash');
+  await readPages(args); // the used-up model is not asked again
+  assert.deepEqual(asked, ['gemini-3.5-flash-lite', 'gemini-3.6-flash', 'gemini-3.6-flash']);
 });

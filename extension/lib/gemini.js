@@ -63,7 +63,7 @@ export function readResponse(body) {
 
 // Tried in this order. All have a free tier, and each has its own limits. The lightest goes first
 // because its free limits last longest: gemini-3.8-flash allows only 20 free requests per day.
-const MODELS = ['gemini-3.5-flash-lite', 'gemini-3.6-flash', 'gemini-3.8-flash'];
+export const MODELS = ['gemini-3.5-flash-lite', 'gemini-3.6-flash', 'gemini-3.8-flash'];
 
 const limitedUntil = new Map(); // "key model" -> time when a used-up model can be tried again
 
@@ -77,7 +77,7 @@ export function retrySeconds(message) {
 const timeLimit = (duration) => Math.min(240, Math.max(90, duration / 4)) * 1000;
 
 // Sends one request, moving to the next model when one is busy or silent.
-async function ask({ models, buildBody, apiKey, fetchImpl, retryDelay, timeout, onProgress }) {
+async function ask({ models, buildBody, apiKey, fetchImpl, retryDelay, timeout, onProgress, onRequest = () => {} }) {
   const send = async (name) => {
     const response = await fetchImpl(ENDPOINT, {
       method: 'POST',
@@ -105,6 +105,7 @@ async function ask({ models, buildBody, apiKey, fetchImpl, retryDelay, timeout, 
     for (let attempt = 1; attempt <= 2; attempt++) {
       try {
         onProgress(attempt === 1 ? `Asking ${name}` : `Trying ${name} once more`);
+        onRequest(name);
         result = await send(name);
         if (result.status !== 503) break;
       } catch (error) {
@@ -183,7 +184,7 @@ const DIRECTIONS = {
  */
 export async function readPages({
   images, options, currentIndex = -1, previousMood = '', direction = '', apiKey, fetchImpl = (...args) => fetch(...args),
-  retryDelay = 1_000, timeout = 30_000, onProgress = () => {},
+  retryDelay = 1_000, timeout = 30_000, onProgress = () => {}, onRequest,
 }) {
   // Each title is written once, above its parts: with a long playlist this list is most of the request.
   const list = options.map((o, i) => {
@@ -208,7 +209,7 @@ ${list}`;
       input: [...images.map((data) => ({ type: 'image', data, mime_type: 'image/jpeg' })), { type: 'text', text }],
       response_format: { type: 'text', mime_type: 'application/json', schema: PAGES_SCHEMA },
     }),
-    apiKey, fetchImpl, retryDelay, timeout, onProgress,
+    apiKey, fetchImpl, retryDelay, timeout, onProgress, onRequest,
   });
   const pages = data.pages ?? [];
   if (pages.length !== images.length) throw new Error('Gemini did not answer for every page.');
