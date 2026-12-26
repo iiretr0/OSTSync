@@ -87,6 +87,7 @@ async function ask({ models, buildBody, apiKey, fetchImpl, retryDelay, timeout, 
     const text = await response.text(); // inside the time limit too
     let body = {};
     try { body = JSON.parse(text); } catch { /* reported below through the status */ }
+    if (Array.isArray(body)) body = body[0] ?? {}; // some errors arrive inside a list
     return { ok: response.ok, status: response.status, statusText: response.statusText, body };
   };
   const problems = [];

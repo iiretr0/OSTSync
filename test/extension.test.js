@@ -62,3 +62,8 @@ test('asks about pages in groups', () => {
   assert.deepEqual(ask('2', '3', '4'), ['1']);
   assert.deepEqual(ask('1', '2', '3', '4'), []);
 });
+
+test('explains a wrong key, also when Gemini puts the error in a list', async () => {
+  const fetchImpl = async () => Response.json([{ error: { message: 'API key not valid.' } }], { status: 400 });
+  await assert.rejects(readPages({ images: ['a'], options, apiKey: 'k', fetchImpl }), /API key not valid/);
+});
