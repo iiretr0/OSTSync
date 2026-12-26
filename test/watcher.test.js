@@ -66,7 +66,7 @@ test('notices a page turn that puts another image in the same place', async () =
   assert.deepEqual((await turnPage(200)).inView, [url(2)]);
 });
 
-test('notices that page turn also when the image loads slowly', { todo: 'known bug: load events of images never reach window, where the watcher listens' }, async () => {
+test('notices that page turn also when the image loads slowly', async () => {
   assert.deepEqual((await turnPage(3_000)).inView, [url(2)]);
 });
 

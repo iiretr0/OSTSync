@@ -125,13 +125,14 @@ export class Player {
 
   #level(volume) { this.level = volume; this.#command('setVolume', volume); }
 
-  async #fade(to, run) {
+  /** `target` gives the volume to reach. It is asked at each step, because the reader may move the slider meanwhile. */
+  async #fade(target, run) {
     const from = this.level;
     // By the clock, not by counting steps: Chrome slows timers down in a window that is covered.
     const began = Date.now();
     for (let done = 0; done < 1 && run === this.run;) {
       done = Math.min(1, (Date.now() - began) / FADE_MS);
-      this.#level(Math.round(from + (to - from) * done));
+      this.#level(Math.round(from + (target() - from) * done));
       await wait(FADE_MS / 12); // also after the last step, so that the player has heard it
     }
   }
@@ -141,7 +142,7 @@ export class Player {
     const run = this.#reset();
     if (this.playing) {
       this.#setState('fading');
-      await this.#fade(0, run);
+      await this.#fade(() => 0, run);
     }
     if (run !== this.run) return false;
     this.#setState('waiting');
@@ -170,8 +171,9 @@ export class Player {
     }
     if (run !== this.run) return false;
     this.#setState('fading');
-    await this.#fade(this.volume, run);
+    await this.#fade(() => this.volume, run);
     if (run !== this.run) return false;
+    if (this.level !== this.volume) this.#level(this.volume); // moved after the last step
     this.#movedAt = Date.now();
     this.#setState('playing');
     this.#setActive(option);
@@ -190,7 +192,7 @@ export class Player {
 
   async stop() {
     const run = this.#reset();
-    if (this.playing) await this.#fade(0, run);
+    if (this.playing) await this.#fade(() => 0, run);
     if (run !== this.run) return;
     this.#command('pauseVideo');
     this.#level(this.volume);

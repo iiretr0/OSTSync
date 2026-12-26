@@ -153,14 +153,16 @@ test('adds a playlist to the list once', async () => {
   assert.deepEqual(panel.store.queue, [CALM, FIGHT, 'ccccccccccc']);
 });
 
-test('still shows what is playing after a video is added', { todo: 'known bug: the music goes on, but the panel shows nothing' }, async () => {
+test('still shows what is playing after a video is added', async () => {
   const panel = await openPanel(saved);
   panel.partButton('open battle').click();
   await advance(CHANGED);
   panel.$('link').value = 'https://www.youtube.com/watch?v=ccccccccccc';
   panel.$('load').requestSubmit();
   await advance(1_000);
-  assert.equal(panel.youtube.heard === FIGHT, panel.shown === 'open battle');
+  assert.ok(panel.store.queue.includes('ccccccccccc'));
+  assert.equal(panel.youtube.heard, FIGHT);
+  assert.equal(panel.shown, 'open battle');
 });
 
 // --- Following the pages ---

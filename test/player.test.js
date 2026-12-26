@@ -224,7 +224,7 @@ test('changes the volume while a part plays, and keeps it for the next', async (
   assert.equal(youtube.volume, 25);
 });
 
-test('changes the volume during a fade', { todo: 'known bug: the fade goes on to the old volume' }, async () => {
+test('changes the volume during a fade', async () => {
   const { player, youtube } = await openPlayer();
   const result = player.play(option('song-a', 0));
   await until(() => youtube.volume > 0 && youtube.playing, 'the fade to start');
@@ -232,6 +232,34 @@ test('changes the volume during a fade', { todo: 'known bug: the fade goes on to
   await advance(3 * FADE);
   await result;
   assert.equal(youtube.volume, 10);
+});
+
+test('keeps a volume that is chosen at any moment of a fade', async () => {
+  for (let moment = 0; moment <= FADE; moment += 50) {
+    const { player, youtube } = await openPlayer();
+    const result = player.play(option('song-a', 0));
+    await until(() => youtube.playing, 'the song to start');
+    await advance(moment);
+    player.setVolume(10);
+    await advance(3 * FADE);
+    await result;
+    assert.equal(youtube.volume, 10, `after ${moment} ms`);
+    mock.timers.reset();
+  }
+});
+
+test('stays silent while fading out, also when the volume is changed', async () => {
+  const { player, youtube } = await openPlayer();
+  await playing(player, option('song-a', 0));
+  const stopped = player.stop();
+  await advance(200);
+  const before = youtube.volume;
+  player.setVolume(100);
+  await advance(100);
+  assert.ok(youtube.volume < before);
+  await advance(FADE);
+  await stopped;
+  assert.equal(youtube.heard, null);
 });
 
 test('reads a playlist, and says when there is none', async () => {

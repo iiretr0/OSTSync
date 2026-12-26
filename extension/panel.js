@@ -415,7 +415,7 @@ $('load').onsubmit = async (event) => {
   const list = parsePlaylistId(link);
   const video = parseVideoId(link);
   if (!list && !video) return say('That is not a YouTube playlist or video link.');
-  current = null;
+  if (list) current = null; // reading a playlist takes the player. A single video only joins the list.
   try {
     say('Reading the playlist…');
     const ids = list ? await player.readPlaylist(list) : [video];
