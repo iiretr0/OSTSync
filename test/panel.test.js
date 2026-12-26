@@ -1,0 +1,304 @@
+import assert from 'node:assert/strict';
+import test, { afterEach, mock } from 'node:test';
+import { TAB, openPanel } from '../testing/extension-page.js';
+import { advance, until } from '../testing/time.js';
+
+const CALM = 'aaaaaaaaaaa';
+const FIGHT = 'bbbbbbbbbbb';
+const song = (videoId, ...parts) => ({
+  videoId, title: videoId, duration: 200, parts: parts.map(([start, end, feeling, energy, canLoop = true]) => ({ start, end, feeling, energy, canLoop })),
+});
+const songs = {
+  [CALM]: song(CALM, [0, 60, 'quiet morning', 2], [60, 90, 'sad goodbye', 4, false], [90, 150, 'warm evening', 3]),
+  [FIGHT]: song(FIGHT, [0, 60, 'open battle', 9]),
+};
+const library = { queue: [CALM, FIGHT], songs, noticeSeen: true };
+const saved = { ...library, apiKey: 'key' };
+const quiet = { mood: 'peaceful', energy: 2, plays: 'quiet morning' };
+const warm = { mood: 'friendly', energy: 3, plays: 'warm evening' };
+const fight = { mood: 'violent', energy: 9, plays: 'open battle' };
+const CHANGED = 4_000; // longer than fading out, loading and fading in
+const COOLDOWN = 15_000;
+
+afterEach(() => mock.timers.reset());
+
+/** The panel, following a manga with these pages, with page 1 in view and its music playing. */
+async function startReading(...answers) {
+  const panel = await openPanel(saved);
+  answers.forEach((answer, i) => { panel.gemini.pages[`page-${i + 1}`] = answer; });
+  panel.allow('https://img.example/*');
+  const turnTo = (number) => panel.showPage(number, { count: answers.length });
+  panel.$('read').click();
+  await until(() => panel.injected.length, 'the watcher to start');
+  turnTo(1);
+  await until(() => panel.youtube.heard, 'the music to start');
+  await advance(CHANGED);
+  return Object.assign(panel, { turnTo });
+}
+
+// --- Playback ---
+
+test('opens with the saved songs, ready to read', async () => {
+  const { $, youtube, partButton } = await openPanel(saved);
+  assert.equal($('read').disabled, false);
+  for (const feeling of ['quiet morning', 'sad goodbye', 'warm evening', 'open battle']) assert.ok(partButton(feeling), feeling);
+  assert.equal(youtube.heard, null);
+});
+
+test('plays the part that is clicked, from its beginning, and shows it', async () => {
+  const panel = await openPanel(saved);
+  panel.partButton('warm evening').click();
+  await advance(CHANGED);
+  assert.equal(panel.youtube.heard, CALM);
+  assert.equal(panel.youtube.starts.at(-1).time, 90);
+  assert.equal(panel.shown, 'warm evening');
+  assert.equal(panel.$('song').textContent, CALM);
+});
+
+test('repeats a part that can loop', async () => {
+  const panel = await openPanel(saved);
+  panel.partButton('open battle').click();
+  await advance(3 * 60_000);
+  assert.ok(panel.youtube.starts.length >= 3);
+  assert.ok(panel.youtube.starts.every(({ videoId, time }) => videoId === FIGHT && time === 0));
+  assert.equal(panel.shown, 'open battle');
+});
+
+test('goes on with a similar part after one that cannot loop', async () => {
+  const panel = await openPanel(saved);
+  panel.partButton('sad goodbye').click();
+  await advance(35_000);
+  assert.equal(panel.shown, 'warm evening');
+  assert.equal(panel.youtube.heard, CALM);
+  assert.equal(panel.youtube.starts.at(-1).time, 90);
+});
+
+test('replaces a song that YouTube cannot play, and does not choose it again', async () => {
+  const panel = await openPanel(saved);
+  panel.youtube.errors[FIGHT] = 150;
+  panel.partButton('open battle').click();
+  await advance(CHANGED);
+  assert.equal(panel.youtube.heard, CALM);
+  panel.choose('mode', 'intense');
+  await advance(CHANGED);
+  assert.deepEqual(panel.youtube.audible, [CALM]);
+  assert.notEqual(panel.shown, 'open battle');
+});
+
+test('keeps a song after a passing problem, and "Try again" plays it', async () => {
+  const panel = await openPanel(saved);
+  panel.youtube.errors[FIGHT] = 5;
+  panel.partButton('open battle').click();
+  await advance(CHANGED);
+  assert.equal(panel.youtube.heard, null);
+  assert.equal(panel.$('retry').hidden, false);
+  panel.youtube.errors = {};
+  panel.$('retry').click();
+  await advance(CHANGED);
+  assert.equal(panel.youtube.heard, FIGHT);
+  assert.equal(panel.shown, 'open battle');
+});
+
+test('says that the music is paused in the player', async () => {
+  const panel = await openPanel(saved);
+  panel.partButton('open battle').click();
+  await advance(CHANGED);
+  assert.equal(panel.$('stateLine').hidden, true);
+  panel.youtube.pressPause();
+  await advance(1_000);
+  assert.equal(panel.$('stateLine').hidden, false);
+  assert.match(panel.$('state').textContent, /paused/i);
+});
+
+test('changes the volume, and remembers it', async () => {
+  const panel = await openPanel({ ...saved, volume: 30 });
+  panel.partButton('open battle').click();
+  await advance(CHANGED);
+  assert.equal(panel.youtube.volume, 30);
+  panel.$('volume').value = 55;
+  panel.$('volume').dispatchEvent(new panel.window.Event('input'));
+  panel.$('volume').dispatchEvent(new panel.window.Event('change'));
+  await advance(100);
+  assert.equal(panel.youtube.volume, 55);
+  assert.equal(panel.store.volume, 55);
+});
+
+test('plays the closest part for a mood chosen by hand', async () => {
+  const panel = await openPanel(saved);
+  panel.choose('mode', 'intense');
+  await advance(CHANGED);
+  assert.equal(panel.shown, 'open battle');
+  panel.choose('mode', 'calm');
+  await advance(CHANGED);
+  assert.equal(panel.shown, 'quiet morning');
+  assert.deepEqual(panel.youtube.audible, [FIGHT, CALM]);
+});
+
+test('without a Gemini key, plays something and reads nothing', async () => {
+  const panel = await openPanel(library);
+  panel.$('read').click();
+  await advance(CHANGED);
+  assert.ok(panel.youtube.heard);
+  assert.deepEqual(panel.gemini.asked, []);
+  assert.deepEqual(panel.injected, []);
+});
+
+test('adds a playlist to the list once', async () => {
+  const panel = await openPanel(saved);
+  const list = 'PLabcdefghijkl';
+  panel.youtube.playlists[list] = [CALM, 'ccccccccccc'];
+  panel.$('link').value = `https://www.youtube.com/playlist?list=${list}`;
+  panel.$('load').requestSubmit();
+  await advance(2_000);
+  assert.deepEqual(panel.store.queue, [CALM, FIGHT, 'ccccccccccc']);
+});
+
+test('still shows what is playing after a video is added', { todo: 'known bug: the music goes on, but the panel shows nothing' }, async () => {
+  const panel = await openPanel(saved);
+  panel.partButton('open battle').click();
+  await advance(CHANGED);
+  panel.$('link').value = 'https://www.youtube.com/watch?v=ccccccccccc';
+  panel.$('load').requestSubmit();
+  await advance(1_000);
+  assert.equal(panel.youtube.heard === FIGHT, panel.shown === 'open battle');
+});
+
+// --- Following the pages ---
+
+test('sends nothing before the reader has seen what leaves the browser', async () => {
+  const panel = await openPanel({ ...saved, noticeSeen: false });
+  panel.$('read').click();
+  await advance(1_000);
+  assert.deepEqual(panel.injected, []);
+  assert.equal(panel.$('agree').hidden, false);
+  panel.$('agreed').click();
+  await advance(1_000);
+  assert.deepEqual(panel.injected, [TAB]);
+});
+
+test('reads the page in view with the next ones, and plays its music', async () => {
+  const panel = await startReading(quiet, quiet, fight, quiet, quiet);
+  assert.deepEqual(panel.gemini.asked, [['page-1', 'page-2', 'page-3', 'page-4']]);
+  assert.equal(panel.shown, 'quiet morning');
+  assert.equal(panel.youtube.heard, CALM);
+});
+
+test('changes the music at once when a page turn brings a very different mood', async () => {
+  const panel = await startReading(quiet, fight);
+  panel.turnTo(2);
+  await advance(CHANGED);
+  assert.equal(panel.shown, 'open battle');
+  assert.equal(panel.youtube.heard, FIGHT);
+  assert.equal(panel.gemini.asked.length, 1, 'the answer was already known');
+});
+
+test('waits before a small change, and then makes it without another page turn', async () => {
+  const panel = await startReading(quiet, warm);
+  panel.turnTo(2);
+  await advance(2_000);
+  assert.equal(panel.shown, 'quiet morning');
+  assert.match(panel.$('state').textContent, /cooling down/i);
+  await advance(COOLDOWN + CHANGED);
+  assert.equal(panel.shown, 'warm evening');
+  assert.equal(panel.youtube.starts.at(-1).time, 90);
+});
+
+test('forgets a planned change when the reader turns back first', async () => {
+  const panel = await startReading(quiet, warm);
+  panel.turnTo(2);
+  await advance(2_000);
+  panel.turnTo(1);
+  await advance(COOLDOWN + CHANGED);
+  assert.equal(panel.shown, 'quiet morning');
+  assert.equal(panel.youtube.starts.length, 1);
+});
+
+test('keeps the music through pages with the same mood', async () => {
+  const panel = await startReading(quiet, quiet, quiet);
+  for (const page of [2, 3]) {
+    panel.turnTo(page);
+    await advance(COOLDOWN);
+  }
+  assert.equal(panel.youtube.starts.length, 1, 'it did not start again');
+  assert.equal(panel.youtube.heard, CALM);
+});
+
+test('ends on the page where the reader stops after quick turns', async () => {
+  const panel = await startReading(quiet, fight, quiet, fight);
+  for (const page of [2, 3, 4]) {
+    panel.turnTo(page);
+    await advance(200);
+  }
+  await advance(COOLDOWN + CHANGED);
+  assert.equal(panel.shown, 'open battle');
+  assert.equal(panel.youtube.heard, FIGHT);
+  assert.equal(panel.gemini.asked.length, 1);
+});
+
+test('does not ask again about a page that is reported again', async () => {
+  const panel = await startReading(quiet, fight);
+  for (let i = 0; i < 3; i++) { panel.turnTo(1); await advance(6_000); }
+  assert.equal(panel.gemini.asked.length, 1);
+  assert.equal(panel.youtube.starts.length, 1);
+});
+
+test('ignores pages in other tabs', async () => {
+  const panel = await startReading(quiet, fight);
+  panel.showPage(2, { tabId: TAB + 1 });
+  await advance(COOLDOWN + CHANGED);
+  assert.equal(panel.shown, 'quiet morning');
+});
+
+test('watches the next chapter when the tab has loaded it, and only that tab', async () => {
+  const panel = await startReading(quiet);
+  const before = panel.injected.length;
+  panel.chrome.tabs.onUpdated.emit(TAB + 1, { status: 'complete' }, {});
+  panel.chrome.tabs.onUpdated.emit(TAB, { status: 'loading' }, {});
+  await advance(500);
+  assert.equal(panel.injected.length, before);
+  panel.chrome.tabs.onUpdated.emit(TAB, { status: 'complete' }, {});
+  await advance(500);
+  assert.deepEqual(panel.injected.slice(before), [TAB]);
+  assert.equal(panel.youtube.heard, CALM, 'the music goes on between chapters');
+});
+
+test('the music goes on when the limit of Gemini is reached', async () => {
+  const panel = await startReading(quiet);
+  panel.gemini.limited = true;
+  panel.gemini.pages['page-2'] = fight;
+  panel.showPage(2);
+  await advance(COOLDOWN);
+  assert.equal(panel.youtube.heard, CALM);
+  assert.match(panel.$('usage').textContent, /limit/);
+});
+
+test('sends no pages while the music is kept, and follows again after', async () => {
+  const panel = await startReading(quiet);
+  panel.gemini.pages['page-2'] = fight;
+  panel.choose('mode', 'keep');
+  panel.showPage(2);
+  await advance(COOLDOWN + CHANGED);
+  assert.equal(panel.gemini.asked.length, 1);
+  assert.equal(panel.shown, 'quiet morning');
+  panel.choose('mode', 'follow');
+  await advance(COOLDOWN + CHANGED);
+  assert.deepEqual(panel.gemini.asked.at(-1), ['page-2']);
+  assert.equal(panel.shown, 'open battle');
+});
+
+for (const [how, stop] of [
+  ['the button is pressed', (panel) => panel.$('read').click()],
+  ['the manga tab is closed', (panel) => panel.chrome.tabs.onRemoved.emit(TAB, {})],
+]) {
+  test(`stops the music and the reading when ${how}`, async () => {
+    const panel = await startReading(quiet, fight);
+    stop(panel);
+    await advance(CHANGED);
+    assert.equal(panel.youtube.heard, null);
+    assert.equal(panel.shown, null);
+    panel.turnTo(2); // a late report
+    await advance(COOLDOWN + CHANGED);
+    assert.equal(panel.youtube.heard, null);
+    assert.equal(panel.gemini.asked.length, 1);
+  });
+}
