@@ -37,6 +37,11 @@ button:disabled { cursor: default; }
 #player { position: sticky; top: 0; z-index: 1; background: #000; }
 #player iframe { display: block; width: 100%; min-width: 200px; aspect-ratio: 16 / 9; min-height: 200px; border: 0; }
 
+/* The small window that plays on when the panel is closed: only the player, what is playing, and Stop. */
+.inWindow :is(.library, .settings, .choice, #ahead, #usage) { display: none; }
+.inWindow #stage { min-height: calc(100vh - max(200px, 56.25vw)); }
+.inWindow #feeling { font-size: 20px; }
+
 /* --- What is playing --- */
 #stage {
   position: relative;

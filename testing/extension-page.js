@@ -80,8 +80,10 @@ export async function openPanel(saved = {}) {
   let inView = 'no page';
   fakePictures();
 
-  Object.assign(chrome.runtime, { onMessage: chromeEvent(), sendMessage: async () => {} });
-  chrome.storage = { local: {
+  const port = { postMessage: () => {}, onDisconnect: chromeEvent() };
+  Object.assign(chrome.runtime, { onMessage: chromeEvent(), sendMessage: async () => {}, connect: () => port });
+  chrome.windows = { getCurrent: async () => ({ id: 1 }) };
+  chrome.storage = { session: { get: async () => ({}), set: async () => {}, remove: async () => {} }, local: {
     get: async (keys) => structuredClone(Object.fromEntries([keys].flat().filter((key) => key in store).map((key) => [key, store[key]]))),
     set: async (values) => { Object.assign(store, JSON.parse(JSON.stringify(values))); },
     setAccessLevel: async () => {},
