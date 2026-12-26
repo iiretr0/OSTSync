@@ -8,9 +8,10 @@ Thanks for helping! The easiest ways to help:
 
 ## Run it
 
-You need Node.js 22.9 or newer.
+You need Node.js 22.9 or newer, and 22.13 or newer for the tests.
 
 ```
+npm install     # once, for the tests; the extension itself has no dependencies
 npm test        # runs the tests; needs no key and no internet
 npm run fake    # opens a one-video test page with made-up song data
 ```
@@ -30,6 +31,10 @@ To try the extension, open `chrome://extensions`, turn on **Developer mode**, cl
 | `extension/lib/access.js` | Works out which sites to ask access for |
 | `extension/lib/parts.js` | Checks song parts, and handles import and export |
 | `src/`, `public/` | The one-video test page |
+| `test/` | The tests. GitHub runs them on every pull request |
+| `testing/` | Stand-ins for Chrome, YouTube, Gemini and a manga page, used by the tests |
+
+Tests for the panel, the player and the watcher look at what the reader hears and sees, not at how the code does it. A test marked `todo` describes a known bug: it may fail until the bug is fixed. Remove the mark when you fix it.
 
 The panel's colors are the variables at the top of `extension/panel.css`.
 
