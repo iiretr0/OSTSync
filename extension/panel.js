@@ -20,6 +20,8 @@ let analyzing = false;
 let reading = null; // { tabId, windowId, origin, page, applied, cache, failed, busy, mood }
 let current = null; // the option chosen last
 let since = 0;
+let noticeSeen = false; // whether the reader has seen what is sent to Google
+let afterNotice = null; // what to do once they have
 const opened = new Map(); // video ID -> whether the reader opened or closed its parts
 const rows = new Map(); // video ID -> its drawn row, and what the row was drawn from
 
@@ -138,6 +140,26 @@ async function playOption(option) {
 }
 player.onEnd = (option) => playOption(option.part.canLoop ? option : afterEnd(option, listOptions(ready())));
 
+/** Shows what leaves the browser before anything is sent for the first time, then goes on with `next`. */
+function needsNotice(next) {
+  if (noticeSeen) return false;
+  afterNotice = next;
+  $('agree').hidden = false;
+  $('privacy').open = true;
+  $('privacy').scrollIntoView({ block: 'end' });
+  $('agreed').focus({ preventScroll: true });
+  say('First, please read what leaves this browser, below.');
+  return true;
+}
+$('agreed').onclick = () => {
+  noticeSeen = true;
+  chrome.storage.local.set({ noticeSeen });
+  $('agree').hidden = true;
+  $('privacy').open = false;
+  scrollTo({ top: 0 });
+  afterNotice(); // directly, so that this click still counts when Chrome asks for access
+};
+
 // --- Songs ---
 
 $('load').onsubmit = async (event) => {
@@ -161,6 +183,7 @@ $('load').onsubmit = async (event) => {
 $('analyze').onclick = async () => {
   if (analyzing) { analyzing = false; return say('Stopping after this song…'); }
   if (!apiKey) { $('settings').open = true; return say('Add your Gemini key first.'); }
+  if (needsNotice($('analyze').onclick)) return;
   analyzing = true;
   current = null;
   let limited = false;
@@ -233,6 +256,7 @@ const allow = (sites) => chrome.permissions.request({ origins: sites }); // only
 $('read').onclick = async () => {
   if (reading) return stopReading('Stopped.');
   if (!apiKey) { $('settings').open = true; return say('Add your Gemini key first.'); }
+  if (needsNotice($('read').onclick)) return;
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   // Chrome tells the address only after a click on the icon in that tab, or when the site is already allowed.
   if (!tab?.url) return say(`${CLICK_ICON}, then press Start reading.`);
@@ -482,7 +506,7 @@ $('keyForm').onsubmit = async (event) => {
 };
 
 await chrome.storage.local.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' }); // keep the key away from web pages
-({ apiKey = '', queue = [], songs = {} } = await chrome.storage.local.get(['apiKey', 'queue', 'songs']));
+({ apiKey = '', queue = [], songs = {}, noticeSeen = false } = await chrome.storage.local.get(['apiKey', 'queue', 'songs', 'noticeSeen']));
 const { volume = 70 } = await chrome.storage.local.get('volume');
 $('volume').value = player.volume = player.level = volume;
 showVolume();
