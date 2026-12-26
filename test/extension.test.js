@@ -3,7 +3,7 @@ import test from 'node:test';
 import { imageSites, siteName, sitePattern } from '../extension/lib/access.js';
 import { afterEnd, listOptions, pagesToRead, shouldSwitch } from '../extension/lib/director.js';
 import { readPages } from '../extension/lib/gemini.js';
-import { countSaved, importSongs, isOld, parsePlaylistId, sizeText } from '../extension/lib/parts.js';
+import { checkEdits, countSaved, importSongs, isOld, parsePlaylistId, sizeText, timeText } from '../extension/lib/parts.js';
 
 const part = (start, energy, canLoop = true) => ({ start, end: start + 30, feeling: 'calm', energy, canLoop });
 const songs = [
@@ -116,4 +116,39 @@ test('tells Gemini the reading direction, and expects any language', async () =>
   assert.doesNotMatch(await ask(''), /right to left|left to right|vertical strip|undefined/);
   assert.match(text, /any language/);
   assert.match(text, /mood in English/);
+});
+
+test('writes times that can be read back', () => {
+  assert.deepEqual([0, 65, 187.361, 187.5, 59.999, 4210].map(timeText), ['0:00', '1:05', '3:07.36', '3:07.5', '0:59.99', '70:10']);
+  for (const time of ['3:07.36', '0:00.29', '12:34.07']) {
+    const [part] = checkEdits([{ start: time, end: '99:00', feeling: 'x', energy: 1, canLoop: true }], 9999).parts;
+    assert.equal(timeText(part.start), time);
+  }
+});
+
+test('explains problems while parts are edited', () => {
+  const draft = (values) => ({ start: '0:00', end: '0:30', feeling: 'calm', energy: '5', canLoop: false, ...values });
+  const problems = (...parts) => checkEdits(parts, 100).problems;
+  assert.equal(checkEdits([draft(), draft({ start: '0:30', end: '1:40' })], 100).valid, true);
+  assert.match(problems(draft({ start: 'abc' }))[0].start, /like 1:05/);
+  assert.match(problems(draft({ end: '30' }))[0].end, /like 1:05/);
+  assert.match(problems(draft({ end: '1:41' }))[0].end, /ends at 1:40/);
+  assert.match(problems(draft({ start: '0:40' }))[0].end, /after the start/);
+  assert.match(problems(draft({ start: '0:28' }))[0].end, /at least 3 seconds/);
+  assert.match(problems(draft({ feeling: '  ' }))[0].feeling, /feeling/);
+  for (const energy of ['0', '11', '2.5', '', 'x']) assert.match(problems(draft({ energy }))[0].energy, /1 to 10/);
+  // Overlaps are found in any order, and shown on the later part.
+  assert.deepEqual(problems(draft({ start: '0:20', end: '0:50' }), draft()), [{ start: 'Overlaps the part that ends at 0:30.' }, {}]);
+});
+
+test('edited songs can still be exported and imported', () => {
+  const { parts, valid } = checkEdits([
+    { start: '0:00', end: '0:30.5', feeling: ' sad ', energy: '3', canLoop: true },
+    { start: '0:30.5', end: timeText(99.999), feeling: 'loud', energy: '9', canLoop: false },
+  ], 99.999);
+  assert.equal(valid, true);
+  const [song] = importSongs(JSON.stringify([{ ...songs[0], duration: 99.999, parts, edited: true }]));
+  assert.deepEqual(song.parts[0], { start: 0, end: 30.5, feeling: 'sad', energy: 3, canLoop: true });
+  assert.equal(song.edited, true);
+  assert.equal(importSongs(JSON.stringify(songs[0]))[0].edited, undefined); // files from before still work
 });

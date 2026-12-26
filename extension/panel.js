@@ -2,7 +2,7 @@ import { ALL_SITES, imageSites, siteName, sitePattern } from './lib/access.js';
 import { afterEnd, listOptions, pagesToRead, sameOption, shouldSwitch } from './lib/director.js';
 import { analyzeWithGemini, readPages } from './lib/gemini.js';
 import { LAYOUTS, findPages } from './lib/layout.js';
-import { OLD_AFTER_DAYS, countSaved, importSongs, isOld, parsePlaylistId, parseVideoId, sizeText, validateParts } from './lib/parts.js';
+import { OLD_AFTER_DAYS, checkEdits, countSaved, importSongs, isOld, parsePlaylistId, parseVideoId, sizeText, timeText, validateParts } from './lib/parts.js';
 import { Player } from './player.js';
 
 const $ = (id) => document.getElementById(id);
@@ -21,6 +21,7 @@ let analyzing = false;
 let reading = null; // { tabId, windowId, origin, page, applied, cache, failed, busy, mood }
 let current = null; // the option chosen last
 let since = 0;
+let editing = null; // { id, draft }: the song whose parts are being edited
 let layout = 'auto'; // one of LAYOUTS
 let noticeSeen = false; // whether the reader has seen what is sent to Google
 let afterNotice = null; // what to do once they have
@@ -87,20 +88,131 @@ function drawSong(id, open) {
     button.append(text);
     list.append(button);
   }
-  list.append(el('button', { className: 'quiet', textContent: 'Analyze again', disabled: analyzing || !!reading, onclick: () => analyze([id]) }));
+  const again = el('button', { className: 'quiet', textContent: 'Analyze again', disabled: analyzing || !!reading });
+  again.onclick = () => {
+    if (!song.edited || again.classList.contains('asking')) return analyze([id]);
+    again.classList.add('asking');
+    again.textContent = 'Replace your changes? Click again';
+  };
+  again.onblur = () => { again.classList.remove('asking'); again.textContent = 'Analyze again'; };
+  const edit = el('button', { className: 'quiet edit', textContent: 'Edit parts', disabled: analyzing || !!reading, onclick: () => startEditing(id) });
+  const actions = el('div', { className: 'songActions' });
+  actions.append(edit, again);
+  list.append(actions);
   details.append(summary, list);
   li.append(details);
   return li;
+}
+
+/** A song's parts as a form. Checked on every change. `editing.draft` holds what is typed. */
+function drawEditor({ id, draft }) {
+  const song = songs[id];
+  const li = document.createElement('li');
+  const strip = el('div', { className: 'strip' });
+  const form = el('form', { className: 'editor', noValidate: true });
+  const saveButton = el('button', { className: 'save', textContent: 'Save' });
+  let checked;
+
+  const cards = draft.map((part, i) => {
+    const card = el('fieldset', {});
+    const input = (field, label, values) => {
+      const box = el('input', { value: part[field], ...values });
+      box.setAttribute('aria-label', `Part ${i + 1}: ${label}`);
+      box.oninput = () => { part[field] = box.type === 'checkbox' ? box.checked : box.value; check(); };
+      return box;
+    };
+    const inputs = {
+      start: input('start', 'start', { className: 'time' }),
+      end: input('end', 'end', { className: 'time' }),
+      feeling: input('feeling', 'feeling', { className: 'feelingInput', maxLength: 80 }),
+      energy: input('energy', 'energy', { type: 'range', min: 1, max: 10, value: part.energy }),
+      canLoop: input('canLoop', 'can loop', { type: 'checkbox', checked: part.canLoop }),
+    };
+    const preview = el('button', { type: 'button', className: 'preview', textContent: 'Preview' });
+    preview.setAttribute('aria-label', `Preview part ${i + 1}`);
+    preview.onclick = () => playOption({ videoId: id, title: song.title ?? id, part: checked.parts[i], preview: true });
+    const energyText = el('span', { className: 'energyText' });
+    const problem = el('p', { className: 'problem', id: `problem-${i}` });
+    problem.setAttribute('aria-live', 'polite');
+    const times = el('div', { className: 'line' });
+    times.append(inputs.start, '–', inputs.end, preview);
+    const energy = el('label', { className: 'line' });
+    energy.append(energyText, inputs.energy);
+    const loop = el('label', { className: 'line' });
+    loop.append(inputs.canLoop, 'Can loop');
+    card.append(times, inputs.feeling, energy, loop, problem);
+    form.append(card);
+    return { card, inputs, preview, energyText, problem };
+  });
+
+  function check() {
+    checked = checkEdits(draft, song.duration);
+    cards.forEach(({ card, inputs, preview, energyText, problem }, i) => {
+      const found = checked.problems[i];
+      for (const [field, input] of Object.entries(inputs)) {
+        input.setAttribute('aria-invalid', field in found);
+        if (field in found) input.setAttribute('aria-describedby', problem.id); else input.removeAttribute('aria-describedby');
+      }
+      const text = Object.values(found).join(' ');
+      if (problem.textContent !== text) problem.textContent = text;
+      energyText.textContent = `Energy ${draft[i].energy}`;
+      setTone(card, draft[i].energy);
+      preview.disabled = 'start' in found || 'end' in found;
+    });
+    saveButton.disabled = !checked.valid;
+    if (checked.valid) fillStrip(strip, id, checked.parts.toSorted((a, b) => a.start - b.start));
+  }
+
+  const actions = el('div', { className: 'actions' });
+  actions.append(saveButton, el('button', { type: 'button', textContent: 'Cancel', onclick: () => stopEditing('Changes discarded.') }));
+  form.append(actions);
+  form.onsubmit = async (event) => {
+    event.preventDefault();
+    if (!checked.valid) return;
+    songs[id] = { ...song, parts: checked.parts.toSorted((a, b) => a.start - b.start), edited: true };
+    await save();
+    stopEditing('Changes saved.');
+  };
+  li.append(el('span', { className: 'name', textContent: song.title ?? id }), strip, form);
+  check();
+  return li;
+}
+
+function startEditing(id) {
+  if (mustFinishEditing()) return;
+  editing = { id, draft: songs[id].parts.map((part) => ({ ...part, start: timeText(part.start), end: timeText(part.end) })) };
+  opened.set(id, true);
+  render();
+  rows.get(id).li.querySelector('input').focus();
+}
+
+async function stopEditing(message) {
+  const { id } = editing;
+  editing = null;
+  const playing = current?.videoId === id; // it plays with the times from before
+  if (playing) current = null;
+  render();
+  rows.get(id)?.li.querySelector('.edit')?.focus();
+  say(message);
+  if (playing) await player.stop();
+}
+
+/** Other work waits for the editor, so that nothing typed is lost. */
+function mustFinishEditing() {
+  if (!editing) return false;
+  say(`Save or cancel your changes to “${songs[editing.id].title ?? editing.id}” first.`);
+  rows.get(editing.id)?.li.scrollIntoView({ block: 'center' });
+  return true;
 }
 
 /** The song's row, drawn again only when something it shows has changed. Songs are replaced, never edited. */
 function songRow(id) {
   const playing = current?.videoId === id ? current.part.start : null;
   const open = opened.get(id) ?? (playing !== null || queue.length === 1);
-  const from = [songs[id], playing, open, analyzing, !!reading];
+  const from = editing?.id === id ? [editing] : [songs[id], playing, open, analyzing, !!reading];
   const row = rows.get(id);
   if (row?.from.every((value, i) => value === from[i])) return row.li;
-  const li = drawSong(id, open);
+  const li = editing?.id === id ? drawEditor(editing) : drawSong(id, open);
   rows.set(id, { from, li });
   return li;
 }
@@ -138,12 +250,20 @@ async function playOption(option) {
     if (current === option) current = null; // nothing is playing, so the next page may choose again
     if (player.unplayable && songs[option.videoId]) { // unplayable, so do not choose it again
       songs[option.videoId] = { ...songs[option.videoId], parts: undefined, skipped: error.message };
+      if (editing?.id === option.videoId) editing = null;
       await save();
     }
     render();
   }
 }
-player.onEnd = (option) => playOption(option.part.canLoop ? option : afterEnd(option, listOptions(ready())));
+player.onEnd = async (option) => {
+  if (option.part.canLoop) return playOption(option);
+  if (!option.preview) return playOption(afterEnd(option, listOptions(ready())));
+  current = null; // a preview stops at its end
+  render();
+  say('Preview ended.');
+  await player.stop();
+};
 
 /** Shows what leaves the browser before anything is sent for the first time, then goes on with `next`. */
 function needsNotice(next) {
@@ -193,7 +313,7 @@ $('analyze').onclick = () => {
 
 /** Analyzes songs one by one. A song that already has parts keeps them until the new ones are there. */
 async function analyze(ids) {
-  if (!player.ready || analyzing || reading) return;
+  if (!player.ready || analyzing || reading || mustFinishEditing()) return;
   if (!apiKey) { $('settings').open = true; return say('Add your Gemini key first.'); }
   if (needsNotice(() => analyze(ids))) return;
   analyzing = true;
@@ -224,7 +344,7 @@ async function analyze(ids) {
         await wait(error.retryAfter * 1000);
         return request();
       });
-      update({ ...validateParts(rawParts, details.duration), model, usage, analyzedAt: Date.now() });
+      update({ ...validateParts(rawParts, details.duration), model, usage, analyzedAt: Date.now(), edited: undefined });
     } catch (error) {
       update({ error: error.message });
       if (error.limited) { limited = true; message = `Gemini's free limits are used up. Finished songs are saved. Try again in ${waitText(error.retryAfter)}.`; }
@@ -244,7 +364,7 @@ $('export').onclick = () => {
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href), 1000);
 };
-$('import').onclick = () => $('files').click();
+$('import').onclick = () => { if (!mustFinishEditing()) $('files').click(); };
 $('files').onchange = async () => {
   try {
     const imported = (await Promise.all([...$('files').files].map(async (file) => importSongs(await file.text())))).flat();
@@ -256,7 +376,7 @@ $('files').onchange = async () => {
   $('files').value = '';
   render();
 };
-$('clear').onclick = async () => { queue = []; await player.stop(); current = null; await save(); say('List cleared. Saved analyses are kept.'); render(); };
+$('clear').onclick = async () => { if (mustFinishEditing()) return; queue = []; await player.stop(); current = null; await save(); say('List cleared. Saved analyses are kept.'); render(); };
 
 // --- Saved data ---
 
@@ -279,6 +399,7 @@ function askDelete(asking) {
 }
 $('deleteSongs').onblur = () => askDelete(false);
 $('deleteSongs').onclick = async () => {
+  if (mustFinishEditing()) return;
   if (!$('deleteSongs').classList.contains('asking')) return askDelete(true);
   askDelete(false);
   songs = Object.fromEntries(queue.map((id) => [id, { videoId: id, title: songs[id]?.title }]));
@@ -305,6 +426,7 @@ const allow = (sites) => chrome.permissions.request({ origins: sites }); // only
 
 $('read').onclick = async () => {
   if (reading) return stopReading('Stopped.');
+  if (mustFinishEditing()) return;
   if (!apiKey) { $('settings').open = true; return say('Add your Gemini key first.'); }
   if (needsNotice($('read').onclick)) return;
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });

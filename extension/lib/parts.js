@@ -86,8 +86,46 @@ export function importSongs(text) {
       if (!valid) throw new Error(`${videoId}, part ${i + 1} is not valid`);
     });
     const analyzedAt = Number.isFinite(song.analyzedAt) ? song.analyzedAt : undefined; // older files have none
-    return { videoId, title: String(song.title ?? videoId), duration, parts, warnings: [], model: song.model, analyzedAt };
+    const edited = song.edited === true || undefined;
+    return { videoId, title: String(song.title ?? videoId), duration, parts, warnings: [], model: song.model, analyzedAt, edited };
   });
+}
+
+/** 187.361 -> "3:07.36". Rounded down, so that the last part never goes past the end of the song. */
+export function timeText(seconds) {
+  const hundredths = Math.floor(seconds * 100 + 1e-6);
+  const rest = hundredths % 6000;
+  const fraction = rest % 100 ? `.${String(rest % 100).padStart(2, '0').replace(/0$/, '')}` : '';
+  return `${Math.floor(hundredths / 6000)}:${String(Math.floor(rest / 100)).padStart(2, '0')}${fraction}`;
+}
+
+const MIN_EDIT_SECONDS = 3; // the music fades in and out, so shorter parts are hardly heard
+
+/**
+ * Checks parts while they are edited. In `draft`, times are text ("1:05").
+ * Returns the parts with times in seconds, and for each one its problems: { field: explanation }.
+ */
+export function checkEdits(draft, duration) {
+  const parts = draft.map(({ start, end, feeling, energy, canLoop }) => ({
+    start: parseTime(String(start).trim()), end: parseTime(String(end).trim()), feeling: String(feeling).trim(), energy: Number(energy), canLoop: !!canLoop,
+  }));
+  const problems = parts.map(({ start, end, feeling, energy }) => {
+    const found = {};
+    if (Number.isNaN(start)) found.start = 'Write the start like 1:05.';
+    if (Number.isNaN(end)) found.end = 'Write the end like 1:05.';
+    else if (end > duration) found.end = `The song ends at ${timeText(duration)}.`;
+    else if (end <= start) found.end = 'The end must come after the start.';
+    else if (end - start < MIN_EDIT_SECONDS) found.end = `Make it at least ${MIN_EDIT_SECONDS} seconds long.`;
+    if (!feeling) found.feeling = 'Describe the feeling.';
+    if (!Number.isInteger(energy) || energy < 1 || energy > 10) found.energy = 'Energy goes from 1 to 10.';
+    return found;
+  });
+  const order = parts.map((part, i) => i).filter((i) => parts[i].end > parts[i].start).sort((a, b) => parts[a].start - parts[b].start);
+  order.forEach((i, n) => {
+    const before = parts[order[n - 1]];
+    if (before && parts[i].start < before.end) problems[i].start ??= `Overlaps the part that ends at ${timeText(before.end)}.`;
+  });
+  return { parts, problems, valid: problems.every((found) => !Object.keys(found).length) };
 }
 
 export const OLD_AFTER_DAYS = 30;
