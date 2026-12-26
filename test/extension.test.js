@@ -3,7 +3,7 @@ import test from 'node:test';
 import { imageSites, siteName, sitePattern } from '../extension/lib/access.js';
 import { afterEnd, listOptions, pagesToRead, shouldSwitch } from '../extension/lib/director.js';
 import { readPages } from '../extension/lib/gemini.js';
-import { countSaved, importSongs, parsePlaylistId, sizeText } from '../extension/lib/parts.js';
+import { countSaved, importSongs, isOld, parsePlaylistId, sizeText } from '../extension/lib/parts.js';
 
 const part = (start, energy, canLoop = true) => ({ start, end: start + 30, feeling: 'calm', energy, canLoop });
 const songs = [
@@ -83,4 +83,15 @@ test('counts what is saved', () => {
   assert.deepEqual(countSaved(saved, ['a', 'c', 'd']), { analyzed: 2, unlisted: 1 });
   assert.deepEqual(countSaved({}, []), { analyzed: 0, unlisted: 0 });
   assert.deepEqual([0, 512, 48_100, 2_500_000].map(sizeText), ['0 KB', '1 KB', '49 KB', '2.5 MB']);
+});
+
+test('marks analyses older than 30 days, and keeps their date when shared', () => {
+  const day = 86_400_000;
+  const song = { ...songs[0], analyzedAt: 5 * day };
+  assert.equal(isOld(song, 35 * day), false);
+  assert.equal(isOld(song, 35 * day + 1), true);
+  assert.equal(isOld(songs[0], 99 * day), false); // no date
+  assert.equal(isOld({ analyzedAt: 0 }, 99 * day), false); // no parts
+  assert.equal(importSongs(JSON.stringify(song))[0].analyzedAt, 5 * day);
+  assert.equal(importSongs(JSON.stringify({ ...song, analyzedAt: 'x' }))[0].analyzedAt, undefined);
 });

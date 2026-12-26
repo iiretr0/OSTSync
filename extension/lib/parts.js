@@ -85,9 +85,14 @@ export function importSongs(text) {
         && Number.isInteger(p.energy) && p.energy >= 1 && p.energy <= 10 && typeof p.canLoop === 'boolean';
       if (!valid) throw new Error(`${videoId}, part ${i + 1} is not valid`);
     });
-    return { videoId, title: String(song.title ?? videoId), duration, parts, warnings: [], model: song.model };
+    const analyzedAt = Number.isFinite(song.analyzedAt) ? song.analyzedAt : undefined; // older files have none
+    return { videoId, title: String(song.title ?? videoId), duration, parts, warnings: [], model: song.model, analyzedAt };
   });
 }
+
+export const OLD_AFTER_DAYS = 30;
+/** Old analyses are only marked, never redone alone, because that uses up Gemini's limits. No date: not old. */
+export const isOld = (song, now) => !!song.parts && now - song.analyzedAt > OLD_AFTER_DAYS * 86_400_000;
 
 /** What is saved: analyzed songs, and how many of them are not in the list. */
 export function countSaved(songs, queue) {

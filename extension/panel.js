@@ -1,7 +1,7 @@
 import { ALL_SITES, imageSites, siteName, sitePattern } from './lib/access.js';
 import { afterEnd, listOptions, pagesToRead, sameOption, shouldSwitch } from './lib/director.js';
 import { analyzeWithGemini, readPages } from './lib/gemini.js';
-import { countSaved, importSongs, parsePlaylistId, parseVideoId, sizeText, validateParts } from './lib/parts.js';
+import { OLD_AFTER_DAYS, countSaved, importSongs, isOld, parsePlaylistId, parseVideoId, sizeText, validateParts } from './lib/parts.js';
 import { Player } from './player.js';
 
 const $ = (id) => document.getElementById(id);
@@ -71,7 +71,8 @@ function drawSong(id, open) {
   const summary = el('summary', { onclick: () => opened.set(id, !details.open) });
   const strip = el('div', { className: 'strip' });
   fillStrip(strip, id, song.parts);
-  summary.append(name, strip);
+  const note = song.progress ?? (song.error ? `Could not analyze again: ${song.error}` : isOld(song, Date.now()) ? `Analyzed over ${OLD_AFTER_DAYS} days ago` : '');
+  summary.append(name, strip, el('div', { className: 'note', textContent: note }));
   const list = el('div', { className: 'parts' });
   for (const part of song.parts) {
     const option = { videoId: id, title: song.title ?? id, part };
@@ -84,6 +85,7 @@ function drawSong(id, open) {
     button.append(text);
     list.append(button);
   }
+  list.append(el('button', { className: 'quiet', textContent: 'Analyze again', disabled: analyzing || !!reading, onclick: () => analyze([id]) }));
   details.append(summary, list);
   li.append(details);
   return li;
@@ -93,7 +95,7 @@ function drawSong(id, open) {
 function songRow(id) {
   const playing = current?.videoId === id ? current.part.start : null;
   const open = opened.get(id) ?? (playing !== null || queue.length === 1);
-  const from = [songs[id], playing, open, analyzing];
+  const from = [songs[id], playing, open, analyzing, !!reading];
   const row = rows.get(id);
   if (row?.from.every((value, i) => value === from[i])) return row.li;
   const li = drawSong(id, open);
@@ -181,24 +183,31 @@ $('load').onsubmit = async (event) => {
   render();
 };
 
-$('analyze').onclick = async () => {
-  if (analyzing) { analyzing = false; return say('Stopping after this song…'); }
+$('analyze').onclick = () => {
+  if (!analyzing) return analyze(unfinished());
+  analyzing = false;
+  say('Stopping after this song…');
+};
+
+/** Analyzes songs one by one. A song that already has parts keeps them until the new ones are there. */
+async function analyze(ids) {
+  if (!player.ready || analyzing || reading) return;
   if (!apiKey) { $('settings').open = true; return say('Add your Gemini key first.'); }
-  if (needsNotice($('analyze').onclick)) return;
+  if (needsNotice(() => analyze(ids))) return;
   analyzing = true;
   current = null;
   let limited = false;
   let message = 'All songs are done. Open a manga page and press Start reading.';
-  for (const id of unfinished()) {
+  for (const [i, id] of ids.entries()) {
     if (!analyzing) { message = 'Stopped. Finished songs are saved.'; break; }
     const update = (values) => { songs[id] = { ...songs[id], videoId: id, error: undefined, progress: undefined, ...values }; render(); };
     update({ progress: 'Reading its length…' });
-    say(`Analyzing. ${unfinished().length} left.`);
+    say(`Analyzing. ${ids.length - i} left.`);
     let details;
     try {
       details = await player.inspect(id);
     } catch (error) {
-      update(player.unplayable ? { skipped: error.message } : { error: error.message });
+      update(player.unplayable && !songs[id].parts ? { skipped: error.message } : { error: error.message });
       await save();
       continue;
     }
@@ -213,19 +222,19 @@ $('analyze').onclick = async () => {
         await wait(error.retryAfter * 1000);
         return request();
       });
-      update({ ...validateParts(rawParts, details.duration), model, usage });
+      update({ ...validateParts(rawParts, details.duration), model, usage, analyzedAt: Date.now() });
     } catch (error) {
       update({ error: error.message });
-      if (error.limited) { limited = true; message = `Gemini's free limits are used up. Finished songs are saved. Press Analyze songs again in ${waitText(error.retryAfter)}.`; }
+      if (error.limited) { limited = true; message = `Gemini's free limits are used up. Finished songs are saved. Try again in ${waitText(error.retryAfter)}.`; }
     }
     await save();
     if (limited) break;
   }
   analyzing = false;
-  const failed = queue.filter((id) => songs[id]?.error).length;
-  say(failed && message.startsWith('All') ? `Finished, but ${failed} failed. Press Analyze songs to retry.` : message);
+  const failed = ids.filter((id) => songs[id]?.error).length;
+  say(failed && message.startsWith('All') ? `Finished, but ${failed} failed. The reason is in the list.` : message);
   render();
-};
+}
 
 $('export').onclick = () => {
   const blob = new Blob([JSON.stringify(ready(), null, 2)], { type: 'application/json' });
