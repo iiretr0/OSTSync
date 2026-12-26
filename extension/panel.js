@@ -1,3 +1,4 @@
+import { ALL_SITES, imageSites, siteName, sitePattern } from './lib/access.js';
 import { afterEnd, listOptions, pagesToRead, sameOption, shouldSwitch } from './lib/director.js';
 import { analyzeWithGemini, readPages } from './lib/gemini.js';
 import { importSongs, parsePlaylistId, parseVideoId, validateParts } from './lib/parts.js';
@@ -108,6 +109,7 @@ function render() {
   $('read').disabled = !player.ready || analyzing || (!reading && !ready().length);
   $('load').querySelector('button').disabled = !player.ready || analyzing || !!reading;
   $('clear').disabled = $('import').disabled = analyzing || !!reading;
+  showAccess();
   const drawn = queue.map(songRow);
   const shown = $('songs').children;
   if (drawn.length !== shown.length) $('songs').replaceChildren(...drawn);
@@ -223,14 +225,21 @@ $('clear').onclick = async () => { queue = []; await player.stop(); current = nu
 
 // --- Reading ---
 
+const CLICK_ICON = 'Click this extension’s icon in Chrome’s toolbar while the manga tab is open';
 const inject = (tabId) => chrome.scripting.executeScript({ target: { tabId }, files: ['watcher.js'] });
+const isAllowed = (site) => chrome.permissions.contains({ origins: [site] });
+const allow = (sites) => chrome.permissions.request({ origins: sites }); // only works right after a click
 
 $('read').onclick = async () => {
   if (reading) return stopReading('Stopped.');
   if (!apiKey) { $('settings').open = true; return say('Add your Gemini key first.'); }
-  // Needed to see the page and to follow the reader across chapters. Must come first, while the click counts.
-  if (!(await chrome.permissions.request({ origins: ['<all_urls>'] }))) return say('Chrome needs that permission to see the manga page.');
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  // Chrome tells the address only after a click on the icon in that tab, or when the site is already allowed.
+  if (!tab?.url) return say(`${CLICK_ICON}, then press Start reading.`);
+  const site = sitePattern(tab.url);
+  if (!site) return say('Open a manga page first. Chrome does not allow this one.');
+  // Needed to follow the reader across chapters. Nothing slow may come before it, or the click no longer counts.
+  if (!(await allow([site]))) return say(`Without access to ${siteName(site)}, the extension cannot see the manga page.`);
   reading = { tabId: tab.id, windowId: tab.windowId, page: null, applied: false, cache: new Map(), failed: new Set(), loading: new Map(), hosts: new Set(), busy: false, mood: '' };
   render();
   say('Looking for a manga page…');
@@ -242,17 +251,66 @@ async function stopReading(message) {
   reading = null;
   current = null;
   $('ahead').textContent = '';
+  $('blocked').hidden = true;
   render();
   say(message);
   chrome.scripting.executeScript({ target: { tabId }, func: () => window.mangaMusicStop?.() }).catch(() => {});
   await player.stop();
 }
 
+/** Watches the page now in the tab. Chrome refuses when it is on a site without access. */
+async function follow(session) {
+  try {
+    await inject(session.tabId);
+    session.lost = false;
+  } catch {
+    session.lost = true;
+    if (session === reading) say(`Paused: no access to this page. To read here, click this extension’s icon in Chrome’s toolbar.`);
+  }
+}
+
+/** Goes on after the reader has given access. */
+function resume(session) {
+  session.failed.clear();
+  if (session.lost || !session.page) return follow(session);
+  showAhead(session);
+  readAhead(session);
+}
+
+/** Offers to allow the sites of upcoming images that could not be loaded without access. */
+async function showBlocked(session) {
+  const sites = imageSites(session.page.ahead.filter(({ key }) => session.failed.has(key)));
+  const allowed = await Promise.all(sites.map(isAllowed));
+  if (session !== reading) return;
+  session.blocked = sites.filter((site, i) => !allowed[i]);
+  $('blocked').hidden = !session.blocked.length;
+  $('blockedText').textContent = `To read ahead, allow the site${session.blocked.length === 1 ? '' : 's'} the images come from: ${session.blocked.map(siteName).join(', ')}.`;
+}
+$('allowImages').onclick = () => allow(reading.blocked); // permissions.onAdded does the rest
+
+async function showAccess() {
+  const all = await isAllowed(ALL_SITES);
+  const { origins = [] } = await chrome.permissions.getAll();
+  const sites = origins.filter((site) => site !== ALL_SITES && siteName(site) !== 'www.youtube.com');
+  $('sites').textContent = all ? 'All sites are allowed.' : sites.length ? `Allowed: ${sites.map(siteName).join(', ')}.` : 'No manga sites are allowed yet.';
+  $('allowAll').disabled = all;
+  $('removeAccess').disabled = !!reading || (!all && !sites.length);
+  return all ? [ALL_SITES, ...sites] : sites;
+}
+$('allowAll').onclick = () => allow([ALL_SITES]);
+$('removeAccess').onclick = async () => {
+  const removed = await chrome.permissions.remove({ origins: await showAccess() });
+  say(removed ? 'Site access removed.' : 'Chrome did not remove the access.');
+};
+chrome.permissions.onAdded.addListener(() => { showAccess(); if (reading) resume(reading); });
+chrome.permissions.onRemoved.addListener(showAccess);
+
 chrome.tabs.onUpdated.addListener((tabId, change) => { // next chapter
-  if (tabId === reading?.tabId && change.status === 'complete') inject(tabId).catch(() => {});
+  if (tabId === reading?.tabId && change.status === 'complete') follow(reading);
 });
 chrome.tabs.onRemoved.addListener((tabId) => { if (tabId === reading?.tabId) stopReading('The manga tab was closed.'); });
 chrome.runtime.onMessage.addListener((message, sender) => {
+  if (message.type === 'icon' && !sender.tab && message.tabId === reading?.tabId) resume(reading);
   if (message.type !== 'page' || !reading || sender.tab?.id !== reading.tabId) return;
   if (message.page.key !== reading.page?.key) reading.applied = false;
   reading.page = message.page;
@@ -274,7 +332,10 @@ async function toJpeg(bitmap, x, y, width, height) {
 
 async function capture({ windowId, tabId }, page) {
   if (!(await chrome.tabs.get(tabId)).active) return null; // never photograph another tab
-  const url = await chrome.tabs.captureVisibleTab(windowId, { format: 'jpeg', quality: 85 });
+  const url = await chrome.tabs.captureVisibleTab(windowId, { format: 'jpeg', quality: 85 }).catch((error) => {
+    if (!/activeTab/.test(error.message)) throw error;
+    throw Object.assign(new Error(`${CLICK_ICON}, so Chrome lets it see the page.`), { noAccess: true });
+  });
   if (!(await chrome.tabs.get(tabId)).active) return null;
   const bitmap = await createImageBitmap(await (await fetch(url)).blob());
   const scale = bitmap.width / page.viewWidth;
@@ -304,7 +365,8 @@ async function sendReferer(session, pages) {
 }
 
 async function download(session, url) {
-  if (/^https?:/.test(url)) {
+  const site = sitePattern(url);
+  if (site && await isAllowed(site)) {
     try {
       const response = await fetch(url, { credentials: 'include', cache: 'force-cache', signal: AbortSignal.timeout(15_000) });
       if (response.ok) return await response.blob();
@@ -338,7 +400,9 @@ async function loadAhead(session, pages) {
   }
 }
 
-function showAhead({ page, cache, failed }) {
+function showAhead(session) {
+  const { page, cache, failed } = session;
+  showBlocked(session);
   const known = page.ahead.filter((next) => cache.has(next.key)).length;
   const readable = page.ahead.filter((next) => !failed.has(next.key)).length;
   $('ahead').textContent = readable ? `Next pages ready: ${known} of ${readable}`
@@ -396,7 +460,7 @@ async function readAhead(session) {
       if (session === reading) applyPage(session);
     } catch (error) {
       if (session === reading && !session.cache.has(session.page.key)) say(`${error.message} The music stays as it is.`);
-      session.nextRequest = Date.now() + (error.limited ? Math.min(error.retryAfter, 600) * 1000 : PAGE_GAP_MS);
+      if (!error.noAccess) session.nextRequest = Date.now() + (error.limited ? Math.min(error.retryAfter, 600) * 1000 : PAGE_GAP_MS);
       if (session.page === page) break; // turning the page tries again
     }
   }

@@ -71,6 +71,10 @@ button:disabled { cursor: default; }
 #status { overflow-wrap: anywhere; }
 #now[hidden] + #status { font-size: 22px; font-weight: 750; line-height: 1.18; letter-spacing: -.02em; text-wrap: balance; }
 
+#blocked { margin-top: 10px; font-size: 13px; overflow-wrap: anywhere; }
+#blocked button { margin-top: 6px; padding: 5px 12px; border-radius: 7px; background: #12183a26; font-weight: 650; }
+#blocked button:hover { background: #12183a40; }
+
 .controls { display: flex; align-items: center; gap: 16px; margin-top: 18px; }
 #read { flex: 1 1 55%; padding: 12px 10px; border-radius: 10px; background: var(--ink); color: #fff; font-size: 15px; font-weight: 650; white-space: nowrap; }
 #read:hover:not(:disabled) { background: #232b5e; }
@@ -90,7 +94,7 @@ button:disabled { cursor: default; }
 #score i:not(.active) { opacity: .2; }
 
 /* --- Songs --- */
-.library { padding: 20px 16px 8px; }
+.library { padding: 20px 16px 16px; }
 .library header { display: flex; align-items: baseline; gap: 14px; margin-bottom: 12px; }
 h2 { flex: 1; font-size: 18px; font-weight: 750; letter-spacing: -.02em; }
 .quiet { padding: 2px 0; background: none; color: var(--soft); font-size: 13px; }
@@ -148,11 +152,16 @@ h2 { flex: 1; font-size: 18px; font-weight: 750; letter-spacing: -.02em; }
 .part span::first-letter { text-transform: uppercase; }
 .part small { display: block; margin-top: 2px; font-size: 12.5px; color: var(--soft); font-variant-numeric: tabular-nums; }
 
-/* --- Key --- */
-#settings { margin: 8px 16px 0; padding: 14px 0 24px; border-top: 1px solid var(--line); }
-#settings summary { cursor: pointer; font-weight: 600; border-radius: 4px; }
-#settings summary::marker { color: var(--soft); }
-#settings .field { margin: 12px 0 10px; }
-#settings p { font-size: 13px; color: var(--soft); }
+/* --- Key, site access --- */
+.settings { margin: 0 16px; padding: 14px 0; border-top: 1px solid var(--line); }
+.settings:last-child { padding-bottom: 24px; }
+.settings summary { cursor: pointer; font-weight: 600; border-radius: 4px; }
+.settings summary::marker { color: var(--soft); }
+.settings .field { margin: 12px 0 10px; }
+.settings p { margin-top: 8px; font-size: 13px; color: var(--soft); overflow-wrap: anywhere; }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.actions button { padding: 6px 12px; border-radius: 7px; background: var(--raised); font-size: 13px; font-weight: 600; }
+.actions button:hover:not(:disabled) { background: var(--line); }
+.actions button:disabled { opacity: .45; }
 
 @media (prefers-reduced-motion: reduce) { #stage { transition: none; } }

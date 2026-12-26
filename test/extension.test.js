@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { imageSites, siteName, sitePattern } from '../extension/lib/access.js';
 import { afterEnd, listOptions, pagesToRead, shouldSwitch } from '../extension/lib/director.js';
 import { readPages } from '../extension/lib/gemini.js';
 import { importSongs, parsePlaylistId } from '../extension/lib/parts.js';
@@ -66,4 +67,13 @@ test('asks about pages in groups', () => {
 test('explains a wrong key, also when Gemini puts the error in a list', async () => {
   const fetchImpl = async () => Response.json([{ error: { message: 'API key not valid.' } }], { status: 400 });
   await assert.rejects(readPages({ images: ['a'], options, apiKey: 'k', fetchImpl }), /API key not valid/);
+});
+
+test('asks only for the sites it needs', () => {
+  assert.equal(sitePattern('https://manga.example:8080/one/2?page=3'), 'https://manga.example/*');
+  for (const other of ['chrome://extensions', 'blob:https://manga.example/1', 'file:///page.jpg', '', undefined]) assert.equal(sitePattern(other), null);
+  const pages = ['https://img.example/1.jpg', 'https://img.example/2.jpg', 'blob:https://manga.example/3', 'http://old.example/4.jpg'].map((url) => ({ url }));
+  assert.deepEqual(imageSites(pages), ['https://img.example/*', 'http://old.example/*']);
+  assert.deepEqual(imageSites([]), []);
+  assert.equal(siteName('https://img.example/*'), 'img.example');
 });

@@ -4,7 +4,7 @@
   "version": "0.2.0",
   "description": "Plays the right part of your YouTube playlist for the manga page you are reading.",
   "minimum_chrome_version": "116",
-  "permissions": ["sidePanel", "storage", "unlimitedStorage", "scripting", "declarativeNetRequestWithHostAccess"],
+  "permissions": ["activeTab", "sidePanel", "storage", "unlimitedStorage", "scripting", "declarativeNetRequestWithHostAccess"],
   "host_permissions": ["https://www.youtube.com/*"],
   "optional_host_permissions": ["<all_urls>"],
   "background": { "service_worker": "background.js" },

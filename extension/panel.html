@@ -14,6 +14,10 @@
     </div>
     <p id="status" role="status">Loading the YouTube player…</p>
     <p id="ahead"></p>
+    <div id="blocked" hidden>
+      <p id="blockedText"></p>
+      <button id="allowImages">Allow</button>
+    </div>
     <div class="controls">
       <button id="read" disabled>Start reading</button>
       <label class="volume">
@@ -37,13 +41,22 @@
     <button id="analyze" hidden>Analyze songs</button>
     <ul id="songs"></ul>
   </section>
-  <details id="settings">
+  <details id="settings" class="settings">
     <summary>Gemini key</summary>
     <form id="keyForm" class="field">
       <input id="key" type="password" aria-label="Gemini API key" placeholder="Gemini API key" autocomplete="off">
       <button>Save</button>
     </form>
     <p>Kept in this browser and sent only to Google. While reading, pictures of the manga page in view and the next 3 are sent to Gemini.</p>
+  </details>
+  <details id="access" class="settings">
+    <summary>Site access</summary>
+    <p id="sites"></p>
+    <p>Start reading asks only for the site you are on. Allowing all sites means fewer questions, and no need to click the extension’s icon on each new tab.</p>
+    <div class="actions">
+      <button id="allowAll">Allow all sites</button>
+      <button id="removeAccess">Remove access</button>
+    </div>
   </details>
 </main>
 <script type="module" src="panel.js"></script>
