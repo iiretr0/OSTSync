@@ -3,6 +3,7 @@ import test from 'node:test';
 import { imageSites, siteName, sitePattern } from '../extension/lib/access.js';
 import { afterEnd, closestPart, cooldownLeft, listOptions, pagesToRead, playableChoice, shouldSwitch } from '../extension/lib/director.js';
 import { readPages } from '../extension/lib/gemini.js';
+import { packState, resumeTime } from '../extension/lib/handover.js';
 import { checkEdits, countSaved, importSongs, isOld, parsePlaylistId, sizeText, timeText } from '../extension/lib/parts.js';
 
 const part = (start, energy, canLoop = true) => ({ start, end: start + 30, feeling: 'calm', energy, canLoop });
@@ -200,4 +201,21 @@ test('counts every request, also those to backup models', async () => {
   assert.equal(model, 'gemini-3.6-flash');
   await readPages(args); // the used-up model is not asked again
   assert.deepEqual(asked, ['gemini-3.5-flash-lite', 'gemini-3.6-flash', 'gemini-3.6-flash']);
+});
+
+test('hands the music over with its place in the song', () => {
+  const [option] = options;
+  const info = { videoData: { video_id: 'aaaaaaaaaaa' }, currentTime: 12.5 };
+  assert.equal(resumeTime(info, option), 12.5);
+  assert.equal(resumeTime({ ...info, currentTime: 45 }, option), 0); // still in another part: a change was under way
+  assert.equal(resumeTime(info, options[3]), 0); // another song
+  assert.equal(resumeTime({}, option), 0);
+
+  const reading = { tabId: 7, cache: new Map([['page 1', { mood: 'tense', energy: 5, option }]]), timer: 3, wake() {} };
+  const state = packState({ reading, current: option, since: 1, mode: 'follow', info, paused: false });
+  const copy = JSON.parse(JSON.stringify(state)); // how Chrome passes it on
+  assert.equal(copy.time, 12.5);
+  assert.deepEqual(new Map(copy.reading.cache), reading.cache);
+  assert.equal(packState({ reading: null, current: null, info: {} }), null);
+  assert.equal(packState({ reading: null, current: { ...option, preview: true }, info }), null);
 });

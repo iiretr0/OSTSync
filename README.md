@@ -37,7 +37,11 @@ You need Chrome 116 or newer, and a free [Gemini API key](https://aistudio.googl
 
 1. Paste a playlist link, press **Add**, then **Analyze songs**.
 2. Open a manga page, click the extension's icon there, and press **Start reading**. Chrome asks for access to that site the first time.
-3. Keep the side panel open: closing it stops the music.
+3. Close the panel with its **X** if you want more room. The music goes on, and keeps following the story, in a small player window. Click the manga page and that window goes behind your browser.
+
+To stop, press **Stop the music** in the player window, or close it. Click the extension's icon to get the panel back: the music moves into it and the window closes. If the music is paused when you close the panel, no window opens and the session ends.
+
+If your browser is full screen, the player window may open in a space of its own.
 
 ## Saving Gemini requests
 
@@ -53,7 +57,7 @@ The panel also shows what the player is doing: fading, waiting for an ad or load
 
 ## Good to know
 
-- **The video stays visible.** YouTube only allows its player to be embedded when it's visible and not covered, so the player sits at the top of the panel.
+- **The video stays visible.** YouTube only allows its player to be embedded when it's visible and not covered, so the player sits at the top of the panel. YouTube's rules also forbid playing in a hidden player, so when the panel is closed the player gets its own small window instead of disappearing.
 - **Some songs are skipped.** Private, removed or non-embeddable videos can't be played.
 - **Gemini's free tier has limits.** It allows 8 hours of YouTube video per day, public videos only, and each model has its own request limits. When one is used up, the next model is tried.
 - **Works on reader sites that show pages as images.** I haven't tested every site, so please [open an issue](../../issues) if yours doesn't work.

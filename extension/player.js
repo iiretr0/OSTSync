@@ -5,6 +5,7 @@ const PLAYING = 1;
 const ENDED = 0;
 const FADE_MS = 800;
 const PAUSED = 2;
+const CUED = 5; // loaded, waiting for a click on play
 const FROZEN_MS = 2_000;  // the song stands still: an ad, or loading
 const STALL_MS = 30_000;  // longer than most ads
 export const PLAYER_ERRORS = {
@@ -126,14 +127,15 @@ export class Player {
 
   async #fade(to, run) {
     const from = this.level;
-    for (let step = 1; step <= 12 && run === this.run; step++) {
-      this.#level(Math.round(from + ((to - from) * step) / 12));
+    // By the clock, not by counting steps: Chrome slows timers down in a window that is covered.
+    for (const began = Date.now(); run === this.run && this.level !== to;) {
       await wait(FADE_MS / 12);
+      if (run === this.run) this.#level(Math.round(from + (to - from) * Math.min(1, (Date.now() - began) / FADE_MS)));
     }
   }
 
   /** Fades out, moves to the part, waits out ads and buffering, fades in. False if replaced. */
-  async play(option) {
+  async play(option, start = option.part.start) {
     const run = this.#reset();
     if (this.playing) {
       this.#setState('fading');
@@ -143,7 +145,6 @@ export class Player {
     this.#setState('waiting');
     const asked = Date.now();
     this.#level(0);
-    const { start } = option.part;
     if (this.info.videoData?.video_id === option.videoId && this.info.playerState !== ENDED) {
       this.#command('seekTo', start, true);
       this.#command('playVideo');
@@ -175,6 +176,16 @@ export class Player {
     return true;
   }
 
+  /** Loads a part without playing it, for a song that was paused. */
+  cue(option, start) {
+    this.#reset();
+    this.#command('cueVideoById', option.videoId, start);
+    this.#level(this.volume);
+    this.info.playerState = CUED;
+    this.#setActive(option);
+    this.#setState('paused');
+  }
+
   async stop() {
     const run = this.#reset();
     if (this.playing) await this.#fade(0, run);
@@ -186,10 +197,11 @@ export class Player {
   /** Notices when the song stands still while it should play. */
   #watchState() {
     const { playerState, currentTime } = this.info;
-    if (currentTime !== this.#lastTime || playerState === PAUSED) this.#movedAt = Date.now();
+    const paused = playerState === PAUSED || playerState === CUED;
+    if (currentTime !== this.#lastTime || paused) this.#movedAt = Date.now();
     this.#lastTime = currentTime;
     const still = Date.now() - this.#movedAt;
-    this.#setState(playerState === PAUSED ? 'paused' : still > STALL_MS ? 'stalled' : still > FROZEN_MS ? 'waiting' : 'playing');
+    this.#setState(paused ? 'paused' : still > STALL_MS ? 'stalled' : still > FROZEN_MS ? 'waiting' : 'playing');
   }
 
   #watchEnd() {

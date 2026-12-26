@@ -1,6 +1,7 @@
 import { ALL_SITES, imageSites, siteName, sitePattern } from './lib/access.js';
 import { MIN_PLAY_SECONDS, MOODS, afterEnd, closestPart, cooldownLeft, listOptions, pagesToRead, playableChoice, sameOption } from './lib/director.js';
 import { MODELS, analyzeWithGemini, readPages } from './lib/gemini.js';
+import { packState } from './lib/handover.js';
 import { LAYOUTS, findPages } from './lib/layout.js';
 import { OLD_AFTER_DAYS, checkEdits, countSaved, importSongs, isOld, parsePlaylistId, parseVideoId, sizeText, timeText, validateParts } from './lib/parts.js';
 import { Player } from './player.js';
@@ -13,6 +14,7 @@ const waitText = (s) => (s >= 3600 ? `about ${Math.ceil(s / 3600)} hours` : `abo
 const say = (text) => { $('status').textContent = text; };
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+const inWindow = location.search === '?window'; // the small player window that opens when the panel closes
 const player = new Player();
 let apiKey = '';
 let queue = [];  // video IDs in playlist order
@@ -25,6 +27,7 @@ let mode = 'follow'; // 'follow' the story, 'keep' this music, or one of MOODS. 
 let failedOption = null; // what YouTube did not start
 let editing = null; // { id, draft }: the song whose parts are being edited
 let layout = 'auto'; // one of LAYOUTS
+let moved = null; // what the other page handed over, until it plays here
 let noticeSeen = false; // whether the reader has seen what is sent to Google
 let afterNotice = null; // what to do once they have
 const opened = new Map(); // video ID -> whether the reader opened or closed its parts
@@ -225,8 +228,8 @@ function render() {
   $('analyze').textContent = analyzing ? 'Stop analyzing' : `Analyze songs (${left})`;
   $('analyze').hidden = !analyzing && !left;
   $('analyze').disabled = !player.ready || !!reading || (!analyzing && !left);
-  $('read').textContent = reading ? 'Stop reading' : 'Start reading';
-  $('read').disabled = !player.ready || analyzing || (!reading && !ready().length);
+  $('read').textContent = inWindow ? 'Stop the music' : reading ? 'Stop reading' : 'Start reading';
+  $('read').disabled = !player.ready || analyzing || (!reading && !inWindow && !ready().length);
   $('load').querySelector('button').disabled = !player.ready || analyzing || !!reading;
   $('mode').disabled = !player.ready || analyzing || !ready().length;
   $('clear').disabled = $('import').disabled = analyzing || !!reading;
@@ -240,7 +243,7 @@ function render() {
   else drawn.forEach((li, i) => { if (shown[i] !== li) shown[i].replaceWith(li); });
 }
 
-async function playOption(option) {
+async function playOption(option, from) {
   const looping = sameOption(option, current); // the cooldown counts from when this music was new
   current = option;
   failedOption = null;
@@ -248,9 +251,9 @@ async function playOption(option) {
   render();
   say(`Next: ${option.part.feeling}.`);
   try {
-    if (await player.play(option)) {
+    if (await player.play(option, from)) {
       if (!looping) since = Date.now();
-      say(`Playing from ${clock(option.part.start)}.${reading?.mood ? ` This page: ${reading.mood}` : ''}`);
+      say(`Playing from ${clock(from ?? option.part.start)}.${reading?.mood ? ` This page: ${reading.mood}` : ''}`);
     }
   } catch (error) {
     say(`“${option.title}”: ${error.message}.`);
@@ -481,7 +484,14 @@ const inject = (tabId) => chrome.scripting.executeScript({ target: { tabId }, fi
 const isAllowed = (site) => chrome.permissions.contains({ origins: [site] });
 const allow = (sites) => chrome.permissions.request({ origins: sites }); // only works right after a click
 
+/** A reading session. `values` say which tab, or bring back what an earlier session knew. */
+const newSession = (values) => ({
+  page: null, applied: false, failed: new Set(), loading: new Map(), hosts: new Set(), busy: false, mood: '', requests: 0, reused: 0, model: '', problem: '',
+  ...values, cache: new Map(values.cache),
+});
+
 $('read').onclick = async () => {
+  if (inWindow && !reading) return closeWindow();
   if (reading) return stopReading('Stopped.');
   if (mustFinishEditing()) return;
   if (!apiKey) {
@@ -497,7 +507,7 @@ $('read').onclick = async () => {
   if (!site) return say('Open a manga page first. Chrome does not allow this one.');
   // Needed to follow the reader across chapters. Nothing slow may come before it, or the click no longer counts.
   if (!(await allow([site]))) return say(`Without access to ${siteName(site)}, the extension cannot see the manga page.`);
-  reading = { tabId: tab.id, windowId: tab.windowId, page: null, applied: false, cache: new Map(), failed: new Set(), loading: new Map(), hosts: new Set(), busy: false, mood: '', requests: 0, reused: 0, model: '', problem: '' };
+  reading = newSession({ tabId: tab.id, windowId: tab.windowId });
   render();
   say('Looking for a manga page…');
   try { await inject(tab.id); } catch { stopReading('Chrome does not allow this page. Open a manga page and try again.'); }
@@ -509,13 +519,20 @@ async function stopReading(message) {
   clearTimeout(reading.timer);
   reading = null;
   current = null;
+  moved = null;
   $('mode').value = mode = 'follow';
   $('ahead').textContent = '';
   $('blocked').hidden = $('frame').hidden = true;
   render();
   say(message);
   chrome.scripting.executeScript({ target: { tabId }, func: () => window.mangaMusicStop?.() }).catch(() => {});
+  if (inWindow) return closeWindow();
   await player.stop();
+}
+
+async function closeWindow() {
+  await player.stop();
+  window.close();
 }
 
 /** Watches the page now in the tab. Chrome refuses when it is on a site without access. */
@@ -817,6 +834,48 @@ async function readAhead(session) {
   session.busy = false;
 }
 
+// --- Moving between the side panel and the player window ---
+
+let panelWindowId;
+
+const packed = () => {
+  const state = moved ?? packState({ reading, current, since, mode, info: player.info, paused: player.state === 'paused' });
+  return state && { ...state, panelWindowId };
+};
+
+/** Takes over from the player window, or from a panel that was just closed. */
+async function takeOver() {
+  const { handover } = await chrome.storage.session.get('handover');
+  await chrome.storage.session.remove('handover');
+  // The window answers and closes itself. Without one, nobody answers.
+  return handover ?? (inWindow ? null : await chrome.runtime.sendMessage({ type: 'take-over' }).catch(() => null)) ?? null;
+}
+
+/** Tells the background what is playing, so that it can go on when this panel closes. */
+function reportState() {
+  let port;
+  const connect = () => {
+    port = chrome.runtime.connect({ name: 'panel' });
+    port.onDisconnect.addListener(connect); // Chrome restarted the background
+    report();
+  };
+  const report = () => port.postMessage(packed());
+  connect();
+  setInterval(report, 1000);
+  addEventListener('pagehide', report);
+}
+
+/** Goes on with what was handed over, once the player is ready. */
+async function goOn() {
+  const { current: option, time, paused } = moved;
+  moved = null;
+  if (reading) follow(reading);
+  if (!option) return;
+  if (!paused) return playOption(option, time);
+  player.cue(option, time);
+  say('Paused. Press play in the player to go on.');
+}
+
 // --- Start ---
 
 const showVolume = () => $('volume').style.setProperty('--level', `${$('volume').value}%`);
@@ -835,6 +894,24 @@ $('keyForm').onsubmit = async (event) => {
   if (reading.page) readAhead(reading);
 };
 
+document.body.classList.toggle('inWindow', inWindow);
+if (inWindow) {
+  chrome.runtime.onMessage.addListener((message, sender, reply) => {
+    if (message.type !== 'take-over') return;
+    reply(packed());
+    window.close();
+  });
+} else {
+  panelWindowId = (await chrome.windows.getCurrent()).id;
+}
+moved = await takeOver();
+if (inWindow && !moved) window.close(); // for example a window Chrome reopened after a restart
+if (moved) {
+  ({ current, since, mode } = moved);
+  reading = moved.reading && newSession(moved.reading);
+  $('mode').value = mode;
+}
+if (!inWindow) reportState();
 await chrome.storage.local.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' }); // keep the key away from web pages
 ({ apiKey = '', queue = [], songs = {}, noticeSeen = false, layout = 'auto' } = await chrome.storage.local.get(['apiKey', 'queue', 'songs', 'noticeSeen', 'layout']));
 if (!LAYOUTS.includes(layout)) layout = 'auto';
@@ -847,6 +924,7 @@ $('settings').open = !apiKey;
 render();
 try {
   await player.open($('player'));
-  say(ready().length ? 'Ready. Open a manga page and press Start reading.' : 'Ready. Add a YouTube playlist to begin.');
+  if (moved) goOn();
+  else say(ready().length ? 'Ready. Open a manga page and press Start reading.' : 'Ready. Add a YouTube playlist to begin.');
 } catch (error) { say(error.message); }
 render();

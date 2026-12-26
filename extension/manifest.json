@@ -7,7 +7,7 @@
   "permissions": ["activeTab", "sidePanel", "storage", "unlimitedStorage", "scripting", "declarativeNetRequestWithHostAccess"],
   "host_permissions": ["https://www.youtube.com/*"],
   "optional_host_permissions": ["<all_urls>"],
-  "background": { "service_worker": "background.js" },
+  "background": { "service_worker": "background.js", "type": "module" },
   "side_panel": { "default_path": "panel.html" },
   "action": { "default_title": "Open Manga Music Director" }
 }
