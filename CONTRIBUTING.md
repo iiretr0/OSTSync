@@ -8,9 +8,10 @@ Thanks for helping! The easiest ways to help:
 
 ## Run it
 
-You need Node.js 22.9 or newer.
+You need Node.js 22.9 or newer, and 22.13 or newer for the tests.
 
 ```
+npm install     # once, for the tests; the extension itself has no dependencies
 npm test        # runs the tests; needs no key and no internet
 npm run fake    # opens a one-video test page with made-up song data
 ```
@@ -22,14 +23,21 @@ To try the extension, open `chrome://extensions`, turn on **Developer mode**, cl
 | File | What it does |
 |---|---|
 | `extension/panel.html`, `panel.css`, `panel.js` | The side panel: look and behavior |
+| `extension/background.js` | Opens the panel, and the small player window when the panel closes |
 | `extension/player.js` | The YouTube player: fading, seeking, ads |
-| `extension/watcher.js` | Runs in the manga tab and reports which images are where |
+| `extension/watcher.js` | Runs in the manga tab and its larger frames, and reports which images are where |
+| `extension/lib/frames.js` | Puts together the reports from a page and its frames, and picks the one with the manga |
 | `extension/lib/layout.js` | Works out which page is in view and which come next |
 | `extension/lib/director.js` | The rules for when the music changes (plain code, easy to test) |
 | `extension/lib/gemini.js` | Calls to Gemini: analyzing songs and reading pages |
+| `extension/lib/handover.js` | What moves between the panel and the player window |
 | `extension/lib/access.js` | Works out which sites to ask access for |
 | `extension/lib/parts.js` | Checks song parts, and handles import and export |
 | `src/`, `public/` | The one-video test page |
+| `test/` | The tests. GitHub runs them on every pull request |
+| `testing/` | Stand-ins for Chrome, YouTube, Gemini and a manga page, used by the tests |
+
+Tests for the panel, the player and the watcher look at what the reader hears and sees, not at how the code does it. A test marked `todo` describes a known bug: it may fail until the bug is fixed. Remove the mark when you fix it.
 
 The panel's colors are the variables at the top of `extension/panel.css`.
 

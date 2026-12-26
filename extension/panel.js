@@ -1,8 +1,10 @@
 import { ALL_SITES, imageSites, siteName, sitePattern } from './lib/access.js';
 import { MIN_PLAY_SECONDS, MOODS, afterEnd, closestPart, cooldownLeft, listOptions, pagesToRead, playableChoice, sameOption } from './lib/director.js';
+import { chooseSource, joinFrames } from './lib/frames.js';
 import { MODELS, analyzeWithGemini, readPages } from './lib/gemini.js';
+import { packState } from './lib/handover.js';
 import { LAYOUTS, findPages } from './lib/layout.js';
-import { OLD_AFTER_DAYS, checkEdits, countSaved, importSongs, isOld, parsePlaylistId, parseVideoId, sizeText, timeText, validateParts } from './lib/parts.js';
+import { OLD_AFTER_DAYS, checkEdits, countSaved, findRoom, importSongs, isOld, isPlayable, middleOf, parsePlaylistId, parseVideoId, sizeText, splitDraft, splitProblem, timeText, validateParts } from './lib/parts.js';
 import { Player } from './player.js';
 
 const $ = (id) => document.getElementById(id);
@@ -13,10 +15,11 @@ const waitText = (s) => (s >= 3600 ? `about ${Math.ceil(s / 3600)} hours` : `abo
 const say = (text) => { $('status').textContent = text; };
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+const inWindow = location.search === '?window'; // the small player window that opens when the panel closes
 const player = new Player();
 let apiKey = '';
 let queue = [];  // video IDs in playlist order
-let songs = {};  // video ID -> { title, duration, parts, skipped, error }
+let songs = {};  // video ID -> { title, duration, parts, skipped, error }. `skipped` says why YouTube refused it
 let analyzing = false;
 let reading = null; // { tabId, windowId, origin, page, applied, cache, failed, busy, mood }
 let current = null; // the option chosen last
@@ -25,13 +28,14 @@ let mode = 'follow'; // 'follow' the story, 'keep' this music, or one of MOODS. 
 let failedOption = null; // what YouTube did not start
 let editing = null; // { id, draft }: the song whose parts are being edited
 let layout = 'auto'; // one of LAYOUTS
+let moved = null; // what the other page handed over, until it plays here
 let noticeSeen = false; // whether the reader has seen what is sent to Google
 let afterNotice = null; // what to do once they have
 const opened = new Map(); // video ID -> whether the reader opened or closed its parts
 const rows = new Map(); // video ID -> its drawn row, and what the row was drawn from
 
 const save = () => chrome.storage.local.set({ queue, songs });
-const ready = () => queue.map((id) => songs[id]).filter((song) => song?.parts);
+const ready = () => queue.map((id) => songs[id]).filter(isPlayable);
 const unfinished = () => queue.filter((id) => !songs[id]?.parts && !songs[id]?.skipped);
 
 const el = (tag, values) => Object.assign(document.createElement(tag), values);
@@ -70,13 +74,14 @@ function drawSong(id, open) {
   if (!song.parts) {
     const text = song.skipped ? `Skipped: ${song.skipped}` : song.error ? `Failed: ${song.error}` : song.progress ?? 'Not analyzed yet';
     li.append(name, el('div', { className: 'note', textContent: text }));
+    if (song.skipped) li.append(el('button', { className: 'quiet', textContent: 'Try again', disabled: analyzing || !!reading, onclick: () => analyze([id]) }));
     return li;
   }
   const details = el('details', { open });
   const summary = el('summary', { onclick: () => opened.set(id, !details.open) });
   const strip = el('div', { className: 'strip' });
   fillStrip(strip, id, song.parts);
-  const note = song.progress ?? (song.error ? `Could not analyze again: ${song.error}` : isOld(song, Date.now()) ? `Analyzed over ${OLD_AFTER_DAYS} days ago` : '');
+  const note = song.progress ?? (song.skipped ? `Skipped: ${song.skipped}. Its parts are kept.` : song.error ? `Could not analyze again: ${song.error}` : isOld(song, Date.now()) ? `Analyzed over ${OLD_AFTER_DAYS} days ago` : '');
   summary.append(name, strip, el('div', { className: 'note', textContent: note }));
   const list = el('div', { className: 'parts' });
   for (const part of song.parts) {
@@ -103,6 +108,10 @@ function drawSong(id, open) {
   list.append(actions);
   details.append(summary, list);
   li.append(details);
+  if (song.skipped) { // playing it is the only way to find out whether YouTube allows it again
+    const option = { videoId: id, title: song.title ?? id, part: song.parts[0] };
+    li.append(el('button', { className: 'quiet', textContent: 'Try again', disabled: analyzing, onclick: () => playOption(option) }));
+  }
   return li;
 }
 
@@ -113,6 +122,8 @@ function drawEditor({ id, draft }) {
   const strip = el('div', { className: 'strip' });
   const form = el('form', { className: 'editor', noValidate: true });
   const saveButton = el('button', { className: 'save', textContent: 'Save' });
+  const addButton = el('button', { type: 'button', textContent: 'Add part', onclick: () => addPart(checked.parts) });
+  const full = el('p', { className: 'note', textContent: 'The parts cover the whole song. To add one, split a part or make room first.' });
   let checked;
 
   const cards = draft.map((part, i) => {
@@ -142,36 +153,64 @@ function drawEditor({ id, draft }) {
     energy.append(energyText, inputs.energy);
     const loop = el('label', { className: 'line' });
     loop.append(inputs.canLoop, 'Can loop');
-    card.append(times, inputs.feeling, energy, loop, problem);
+    const splitAt = el('input', { className: 'time' });
+    let typed = false; // until then, the middle of the part is suggested
+    splitAt.setAttribute('aria-label', `Part ${i + 1}: time to split at`);
+    splitAt.oninput = () => { typed = true; check(); };
+    splitAt.onkeydown = (event) => {
+      if (event.key !== 'Enter') return;
+      event.preventDefault(); // Enter would save the form
+      splitButton.click();
+    };
+    const splitButton = el('button', { type: 'button', className: 'splitButton', textContent: 'Split' });
+    splitButton.setAttribute('aria-label', `Split part ${i + 1}`);
+    splitButton.onclick = () => changeParts(splitDraft(draft, i, splitAt.value), i + 1, `Part ${i + 1} is now two parts.`);
+    const remove = el('button', { type: 'button', className: 'quiet remove', textContent: 'Remove', disabled: draft.length === 1 });
+    remove.setAttribute('aria-label', `Remove part ${i + 1}`);
+    remove.onclick = () => changeParts(draft.toSpliced(i, 1), Math.min(i, draft.length - 2), `Part ${i + 1} removed. Cancel undoes all changes.`);
+    const split = el('div', { className: 'line split' });
+    split.append('Split at', splitAt, splitButton, remove);
+    const checkSplit = (part) => { // returns what to explain. A split that was not made never blocks saving.
+      if (!typed) splitAt.value = middleOf(part);
+      const found = splitProblem(part, splitAt.value);
+      splitButton.disabled = !!found;
+      splitAt.setAttribute('aria-invalid', typed && !!found);
+      if (typed && found) splitAt.setAttribute('aria-describedby', problem.id); else splitAt.removeAttribute('aria-describedby');
+      return typed ? found : '';
+    };
+    card.append(times, inputs.feeling, energy, loop, split, problem);
     form.append(card);
-    return { card, inputs, preview, energyText, problem };
+    return { card, inputs, preview, energyText, problem, checkSplit };
   });
 
   function check() {
     checked = checkEdits(draft, song.duration);
-    cards.forEach(({ card, inputs, preview, energyText, problem }, i) => {
+    cards.forEach(({ card, inputs, preview, energyText, problem, checkSplit }, i) => {
       const found = checked.problems[i];
       for (const [field, input] of Object.entries(inputs)) {
         input.setAttribute('aria-invalid', field in found);
         if (field in found) input.setAttribute('aria-describedby', problem.id); else input.removeAttribute('aria-describedby');
       }
-      const text = Object.values(found).join(' ');
+      const splitText = checkSplit(checked.parts[i]);
+      const text = Object.values(found).join(' ') || splitText;
       if (problem.textContent !== text) problem.textContent = text;
       energyText.textContent = `Energy ${draft[i].energy}`;
       setTone(card, draft[i].energy);
       preview.disabled = 'start' in found || 'end' in found;
     });
     saveButton.disabled = !checked.valid;
+    addButton.disabled = !findRoom(checked.parts, song.duration);
+    full.hidden = !addButton.disabled;
     if (checked.valid) fillStrip(strip, id, checked.parts.toSorted((a, b) => a.start - b.start));
   }
 
   const actions = el('div', { className: 'actions' });
-  actions.append(saveButton, el('button', { type: 'button', textContent: 'Cancel', onclick: () => stopEditing('Changes discarded.') }));
-  form.append(actions);
+  actions.append(saveButton, addButton, el('button', { type: 'button', textContent: 'Cancel', onclick: () => stopEditing('Changes discarded.') }));
+  form.append(actions, full);
   form.onsubmit = async (event) => {
     event.preventDefault();
     if (!checked.valid) return;
-    songs[id] = { ...song, parts: checked.parts.toSorted((a, b) => a.start - b.start), edited: true };
+    songs[id] = { ...songs[id], parts: checked.parts.toSorted((a, b) => a.start - b.start), edited: true };
     await save();
     stopEditing('Changes saved.');
   };
@@ -186,6 +225,23 @@ function startEditing(id) {
   opened.set(id, true);
   render();
   rows.get(id).li.querySelector('input').focus();
+}
+
+/** Shows the edited song with other parts, and goes on in the feeling of the one at `focus`. */
+function changeParts(draft, focus, message) {
+  editing = { ...editing, draft };
+  render();
+  const card = rows.get(editing.id).li.querySelectorAll('fieldset')[focus];
+  card.querySelector('.feelingInput').focus({ preventScroll: true });
+  card.scrollIntoView({ block: 'center' }); // not under the video, which stays at the top
+  say(message);
+}
+
+/** Adds a part where the song has none yet. Its feeling is left for the reader to write. */
+function addPart(parts) {
+  const { start, end, index } = findRoom(parts, songs[editing.id].duration);
+  const part = { start, end, feeling: '', energy: 5, canLoop: false };
+  changeParts(editing.draft.toSpliced(index, 0, part), index, 'Part added. Describe its feeling.');
 }
 
 async function stopEditing(message) {
@@ -225,8 +281,8 @@ function render() {
   $('analyze').textContent = analyzing ? 'Stop analyzing' : `Analyze songs (${left})`;
   $('analyze').hidden = !analyzing && !left;
   $('analyze').disabled = !player.ready || !!reading || (!analyzing && !left);
-  $('read').textContent = reading ? 'Stop reading' : 'Start reading';
-  $('read').disabled = !player.ready || analyzing || (!reading && !ready().length);
+  $('read').textContent = inWindow ? 'Stop the music' : reading ? 'Stop reading' : 'Start reading';
+  $('read').disabled = !player.ready || analyzing || (!reading && !inWindow && !ready().length);
   $('load').querySelector('button').disabled = !player.ready || analyzing || !!reading;
   $('mode').disabled = !player.ready || analyzing || !ready().length;
   $('clear').disabled = $('import').disabled = analyzing || !!reading;
@@ -240,28 +296,37 @@ function render() {
   else drawn.forEach((li, i) => { if (shown[i] !== li) shown[i].replaceWith(li); });
 }
 
-async function playOption(option) {
+async function playOption(option, from) {
   const looping = sameOption(option, current); // the cooldown counts from when this music was new
+  const before = current;
+  const retrying = !!songs[option.videoId]?.skipped;
   current = option;
   failedOption = null;
   if (!looping) since = Date.now();
   render();
   say(`Next: ${option.part.feeling}.`);
   try {
-    if (await player.play(option)) {
+    if (await player.play(option, from)) {
       if (!looping) since = Date.now();
-      say(`Playing from ${clock(option.part.start)}.${reading?.mood ? ` This page: ${reading.mood}` : ''}`);
+      say(`Playing from ${clock(from ?? option.part.start)}.${reading?.mood ? ` This page: ${reading.mood}` : ''}`);
+      if (songs[option.videoId]?.skipped) { // it plays again, so it may be chosen again
+        songs[option.videoId] = { ...songs[option.videoId], skipped: undefined };
+        render();
+        await save();
+      }
     }
   } catch (error) {
     say(`“${option.title}”: ${error.message}.`);
     if (current === option) current = null; // nothing is playing, so the next page may choose again
     if (!player.unplayable) failedOption = option;
-    if (player.unplayable && songs[option.videoId]) { // unplayable, so do not choose it again
-      songs[option.videoId] = { ...songs[option.videoId], parts: undefined, skipped: error.message };
-      if (editing?.id === option.videoId) editing = null;
+    if (player.unplayable && songs[option.videoId]) { // do not choose it again, but keep its parts
+      songs[option.videoId] = { ...songs[option.videoId], skipped: error.message };
       await save();
-      const other = option.preview || current ? null : closestPart(listOptions(ready()), option.part.energy);
-      if (other) return playOption(other); // ends, because every song that cannot be played is taken out
+      const options = listOptions(ready());
+      const other = option.preview || current ? null
+        : retrying ? options.find((o) => sameOption(o, before)) // back to what was playing
+          : closestPart(options, option.part.energy);
+      if (other) return playOption(other); // ends, because every song that cannot be played is left out
     }
     render();
   }
@@ -350,7 +415,7 @@ $('load').onsubmit = async (event) => {
   const list = parsePlaylistId(link);
   const video = parseVideoId(link);
   if (!list && !video) return say('That is not a YouTube playlist or video link.');
-  current = null;
+  if (list) current = null; // reading a playlist takes the player. A single video only joins the list.
   try {
     say('Reading the playlist…');
     const ids = list ? await player.readPlaylist(list) : [video];
@@ -379,14 +444,14 @@ async function analyze(ids) {
   let message = 'All songs are done. Open a manga page and press Start reading.';
   for (const [i, id] of ids.entries()) {
     if (!analyzing) { message = 'Stopped. Finished songs are saved.'; break; }
-    const update = (values) => { songs[id] = { ...songs[id], videoId: id, error: undefined, progress: undefined, ...values }; render(); };
+    const update = (values) => { songs[id] = { ...songs[id], videoId: id, error: undefined, skipped: undefined, progress: undefined, ...values }; render(); };
     update({ progress: 'Reading its length…' });
     say(`Analyzing. ${ids.length - i} left.`);
     let details;
     try {
       details = await player.inspect(id);
     } catch (error) {
-      update(player.unplayable && !songs[id].parts ? { skipped: error.message } : { error: error.message });
+      update(player.unplayable ? { skipped: error.message } : { error: error.message });
       await save();
       continue;
     }
@@ -410,13 +475,14 @@ async function analyze(ids) {
     if (limited) break;
   }
   analyzing = false;
-  const failed = ids.filter((id) => songs[id]?.error).length;
+  const failed = ids.filter((id) => songs[id]?.error || songs[id]?.skipped).length;
   say(failed && message.startsWith('All') ? `Finished, but ${failed} failed. The reason is in the list.` : message);
   render();
 }
 
 $('export').onclick = () => {
-  const blob = new Blob([JSON.stringify(ready(), null, 2)], { type: 'application/json' });
+  const analyzed = queue.map((id) => songs[id]).filter((song) => song?.parts); // skipped songs too
+  const blob = new Blob([JSON.stringify(analyzed, null, 2)], { type: 'application/json' });
   const link = Object.assign(document.createElement('a'), { href: URL.createObjectURL(blob), download: 'manga-music-songs.json' });
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href), 1000);
@@ -477,11 +543,30 @@ $('forgetPages').onclick = () => {
 // --- Reading ---
 
 const CLICK_ICON = 'Click this extension’s icon in Chrome’s toolbar while the manga tab is open';
-const inject = (tabId) => chrome.scripting.executeScript({ target: { tabId }, files: ['watcher.js'] });
+const inject = (tabId, frameId = 0) => chrome.scripting.executeScript({ target: { tabId, frameIds: [frameId] }, files: ['watcher.js'] });
+
+/** Starts watchers in the frames that have none. Chrome leaves out frames from sites without access. */
+async function injectFrames({ tabId, reports }) {
+  const frames = await chrome.scripting.executeScript({
+    target: { tabId, allFrames: true }, injectImmediately: true, // do not wait for ads that never finish loading
+    func: () => ({ watched: !!window.mangaMusicStop, large: innerWidth >= 200 && innerHeight >= 200 }),
+  }).catch(() => []);
+  for (const { frameId, result } of frames) {
+    // A watcher that has not reported to this panel was left by an earlier one.
+    if (frameId && result?.large && !(result.watched && reports.has(frameId))) inject(tabId, frameId).catch(() => {}); // the frame may be gone
+  }
+}
 const isAllowed = (site) => chrome.permissions.contains({ origins: [site] });
 const allow = (sites) => chrome.permissions.request({ origins: sites }); // only works right after a click
 
+/** A reading session. `values` say which tab, or bring back what an earlier session knew. */
+const newSession = (values) => ({
+  reports: new Map(), source: null, page: null, applied: false, failed: new Set(), loading: new Map(), hosts: new Set(), busy: false, mood: '', requests: 0, reused: 0, model: '', problem: '',
+  ...values, cache: new Map(values.cache),
+});
+
 $('read').onclick = async () => {
+  if (inWindow && !reading) return closeWindow();
   if (reading) return stopReading('Stopped.');
   if (mustFinishEditing()) return;
   if (!apiKey) {
@@ -497,7 +582,7 @@ $('read').onclick = async () => {
   if (!site) return say('Open a manga page first. Chrome does not allow this one.');
   // Needed to follow the reader across chapters. Nothing slow may come before it, or the click no longer counts.
   if (!(await allow([site]))) return say(`Without access to ${siteName(site)}, the extension cannot see the manga page.`);
-  reading = { tabId: tab.id, windowId: tab.windowId, page: null, applied: false, cache: new Map(), failed: new Set(), loading: new Map(), hosts: new Set(), busy: false, mood: '', requests: 0, reused: 0, model: '', problem: '' };
+  reading = newSession({ tabId: tab.id, windowId: tab.windowId });
   render();
   say('Looking for a manga page…');
   try { await inject(tab.id); } catch { stopReading('Chrome does not allow this page. Open a manga page and try again.'); }
@@ -509,13 +594,20 @@ async function stopReading(message) {
   clearTimeout(reading.timer);
   reading = null;
   current = null;
+  moved = null;
   $('mode').value = mode = 'follow';
   $('ahead').textContent = '';
   $('blocked').hidden = $('frame').hidden = true;
   render();
   say(message);
-  chrome.scripting.executeScript({ target: { tabId }, func: () => window.mangaMusicStop?.() }).catch(() => {});
+  chrome.scripting.executeScript({ target: { tabId, allFrames: true }, injectImmediately: true, func: () => window.mangaMusicStop?.() }).catch(() => {});
+  if (inWindow) return closeWindow();
   await player.stop();
+}
+
+async function closeWindow() {
+  await player.stop();
+  window.close();
 }
 
 /** Watches the page now in the tab. Chrome refuses when it is on a site without access. */
@@ -532,7 +624,7 @@ async function follow(session) {
 /** Goes on after the reader has given access. */
 function resume(session) {
   session.failed.clear();
-  if (session.lost || !session.page) return follow(session);
+  if (session.lost || !session.page || !$('frame').hidden) return follow(session);
   showAhead(session);
   readAhead(session);
 }
@@ -572,38 +664,64 @@ chrome.tabs.onRemoved.addListener((tabId) => { if (tabId === reading?.tabId) sto
 chrome.runtime.onMessage.addListener((message, sender) => {
   if (message.type === 'icon' && !sender.tab && message.tabId === reading?.tabId) resume(reading);
   if (message.type !== 'view' || !reading || sender.tab?.id !== reading.tabId) return;
-  reading.view = message.view;
-  reading.origin = new URL(sender.url).origin;
-  updatePage(reading, message.again);
+  const { reports, source } = reading;
+  reports.set(sender.frameId, { view: message.view, origin: sender.origin ?? new URL(sender.url).origin });
+  if (message.view.frames?.some(({ id }) => id === null)) injectFrames(reading);
+  updatePage(reading, message.again && [0, source].includes(sender.frameId));
 });
 
-/** Finds the pages in the latest view. Asks Gemini only when they changed, or when `again` says to retry. */
+/** Explains that the reader is in a frame, and offers to allow its site if that can help. */
+async function showFrame(session, { host, site }) {
+  const pattern = sitePattern(site);
+  const canAllow = !!pattern && !(await isAllowed(pattern));
+  if (session !== reading || !session.framed) return;
+  session.frameSite = pattern;
+  $('frame').hidden = false;
+  $('allowFrame').hidden = !canAllow;
+  const where = `The pages here seem to be inside a frame${host ? ` from another site, ${host}` : ''}.`;
+  $('frameText').textContent = canAllow ? `${where} To read them, allow that site.`
+    : `${where} The extension cannot read inside it. If the site lets you open the reader in its own tab, start reading there.`;
+}
+$('allowFrame').onclick = () => allow([reading.frameSite]); // permissions.onAdded does the rest
+
+/** Finds the pages in the latest reports. Asks Gemini only when they changed, or when `again` says to retry. */
 function updatePage(session, again) {
-  const { view } = session;
-  const page = findPages(view, layout);
-  if (again) session.found = false; // possibly a new address
-  // Once pages were found here, a large frame is only an ad.
-  const framed = view.frame && !session.found && view.frame.area > (page ? page.width * page.height : 0);
-  $('frame').hidden = !framed;
-  if (framed) {
-    $('frame').textContent = `The pages here seem to be inside a frame${view.frame.host ? ` from another site, ${view.frame.host}` : ''}. The extension cannot read inside frames yet. If the site lets you open the reader in its own tab, start reading there.`;
+  if (again) { session.source = null; session.again = true; } // possibly a new address
+  const { views, closed, waiting } = joinFrames(session.reports, session.source);
+  if (!views.length) return; // a frame was faster than the page around it
+  const pages = views.map(({ frameId, origin, view }) => {
+    const page = findPages(view, layout);
+    return { frameId, origin, page, area: page ? page.width * page.height : 0 };
+  });
+  const [{ view: { viewWidth, viewHeight } }] = views;
+  const { frameId, origin, page, area } = chooseSource(pages, session.source, viewWidth * viewHeight);
+  // While the document where pages were found is there, another large frame is only an ad.
+  const isNew = !views.some((view) => view.frameId === session.source);
+  if (isNew && waiting > area) return; // the reader may be in there: it reports soon
+  session.framed = isNew && !!closed && closed.area > area;
+  if (session.framed) {
+    showFrame(session, closed);
     return say('No manga page can be read here.'); // an image beside the frame is a logo or an ad: do not send it
   }
+  $('frame').hidden = true;
   if (!page) { // for example the comments below a chapter: the music goes on
     if (!session.page) say('No manga page found yet. Open a chapter, or scroll to a page.');
     return;
   }
-  session.found = true;
-  const pages = [page, ...page.ahead].map(({ key }) => key).join('\n');
-  const changed = pages !== session.pages;
+  session.source = frameId;
+  session.origin = origin;
+  const retry = session.again;
+  session.again = false;
+  const keys = [page, ...page.ahead].map(({ key }) => key).join('\n');
+  const changed = keys !== session.pages;
   if (page.key !== session.page?.key) {
     session.applied = session.changing = false;
     clearTimeout(session.timer);
     if (session.page && session.cache.has(page.key)) session.reused++;
   }
   session.page = page;
-  session.pages = pages;
-  if (!changed && !again) return;
+  session.pages = keys;
+  if (!changed && !retry) return;
   applyPage(session);
   readAhead(session);
 }
@@ -611,7 +729,7 @@ function updatePage(session, again) {
 $('layout').onchange = () => {
   layout = $('layout').value;
   chrome.storage.local.set({ layout });
-  if (reading?.view) updatePage(reading);
+  if (reading) updatePage(reading);
 };
 
 /** Draws a picture of the given size, shrunk. `draw` works in the original size. Returns a base64 JPEG. */
@@ -671,7 +789,7 @@ async function download(session, url) {
       if (response.ok) return await response.blob();
     } catch { /* try copying it from the page */ }
   }
-  const copy = await chrome.tabs.sendMessage(session.tabId, { type: 'copy-image', url });
+  const copy = await chrome.tabs.sendMessage(session.tabId, { type: 'copy-image', url }, { frameId: session.source ?? 0 });
   if (!copy) throw new Error('This page cannot be read in advance.');
   return (await fetch(copy)).blob();
 }
@@ -817,6 +935,48 @@ async function readAhead(session) {
   session.busy = false;
 }
 
+// --- Moving between the side panel and the player window ---
+
+let panelWindowId;
+
+const packed = () => {
+  const state = moved ?? packState({ reading, current, since, mode, info: player.info, paused: player.state === 'paused' });
+  return state && { ...state, panelWindowId };
+};
+
+/** Takes over from the player window, or from a panel that was just closed. */
+async function takeOver() {
+  const { handover } = await chrome.storage.session.get('handover');
+  await chrome.storage.session.remove('handover');
+  // The window answers and closes itself. Without one, nobody answers.
+  return handover ?? (inWindow ? null : await chrome.runtime.sendMessage({ type: 'take-over' }).catch(() => null)) ?? null;
+}
+
+/** Tells the background what is playing, so that it can go on when this panel closes. */
+function reportState() {
+  let port;
+  const connect = () => {
+    port = chrome.runtime.connect({ name: 'panel' });
+    port.onDisconnect.addListener(connect); // Chrome restarted the background
+    report();
+  };
+  const report = () => port.postMessage(packed());
+  connect();
+  setInterval(report, 1000);
+  addEventListener('pagehide', report);
+}
+
+/** Goes on with what was handed over, once the player is ready. */
+async function goOn() {
+  const { current: option, time, paused } = moved;
+  moved = null;
+  if (reading) follow(reading);
+  if (!option) return;
+  if (!paused) return playOption(option, time);
+  player.cue(option, time);
+  say('Paused. Press play in the player to go on.');
+}
+
 // --- Start ---
 
 const showVolume = () => $('volume').style.setProperty('--level', `${$('volume').value}%`);
@@ -835,6 +995,24 @@ $('keyForm').onsubmit = async (event) => {
   if (reading.page) readAhead(reading);
 };
 
+document.body.classList.toggle('inWindow', inWindow);
+if (inWindow) {
+  chrome.runtime.onMessage.addListener((message, sender, reply) => {
+    if (message.type !== 'take-over') return;
+    reply(packed());
+    window.close();
+  });
+} else {
+  panelWindowId = (await chrome.windows.getCurrent()).id;
+}
+moved = await takeOver();
+if (inWindow && !moved) window.close(); // for example a window Chrome reopened after a restart
+if (moved) {
+  ({ current, since, mode } = moved);
+  reading = moved.reading && newSession(moved.reading);
+  $('mode').value = mode;
+}
+if (!inWindow) reportState();
 await chrome.storage.local.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' }); // keep the key away from web pages
 ({ apiKey = '', queue = [], songs = {}, noticeSeen = false, layout = 'auto' } = await chrome.storage.local.get(['apiKey', 'queue', 'songs', 'noticeSeen', 'layout']));
 if (!LAYOUTS.includes(layout)) layout = 'auto';
@@ -847,6 +1025,7 @@ $('settings').open = !apiKey;
 render();
 try {
   await player.open($('player'));
-  say(ready().length ? 'Ready. Open a manga page and press Start reading.' : 'Ready. Add a YouTube playlist to begin.');
+  if (moved) goOn();
+  else say(ready().length ? 'Ready. Open a manga page and press Start reading.' : 'Ready. Add a YouTube playlist to begin.');
 } catch (error) { say(error.message); }
 render();

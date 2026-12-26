@@ -37,6 +37,11 @@ button:disabled { cursor: default; }
 #player { position: sticky; top: 0; z-index: 1; background: #000; }
 #player iframe { display: block; width: 100%; min-width: 200px; aspect-ratio: 16 / 9; min-height: 200px; border: 0; }
 
+/* The small window that plays on when the panel is closed: only the player, what is playing, and Stop. */
+.inWindow :is(.library, .settings, .choice, #ahead, #usage) { display: none; }
+.inWindow #stage { min-height: calc(100vh - max(200px, 56.25vw)); }
+.inWindow #feeling { font-size: 20px; }
+
 /* --- What is playing --- */
 #stage {
   position: relative;
@@ -77,8 +82,8 @@ button:disabled { cursor: default; }
 #state { padding: 3px 10px; border-radius: 99px; background: #12183a26; font-variant-numeric: tabular-nums; }
 #retry { padding: 3px 12px; border-radius: 99px; background: var(--ink); color: #fff; font-weight: 650; }
 #blocked { margin-top: 10px; font-size: 13px; overflow-wrap: anywhere; }
-#blocked button { margin-top: 6px; padding: 5px 12px; border-radius: 7px; background: #12183a26; font-weight: 650; }
-#blocked button:hover { background: #12183a40; }
+#blocked button, #frame button { margin-top: 6px; padding: 5px 12px; border-radius: 7px; background: #12183a26; font-weight: 650; }
+#blocked button:hover, #frame button:hover { background: #12183a40; }
 
 .controls { display: flex; align-items: center; gap: 16px; margin-top: 18px; }
 #read { flex: 1 1 55%; padding: 12px 10px; border-radius: 10px; background: var(--ink); color: #fff; font-size: 15px; font-weight: 650; white-space: nowrap; }
@@ -177,6 +182,12 @@ label.line { margin-top: 8px; font-size: 13px; }
 .editor .energyText { width: 66px; font-variant-numeric: tabular-nums; }
 .editor input[type=range] { flex: 1; min-width: 0; accent-color: var(--tone); }
 .editor input[type=checkbox] { width: 16px; height: 16px; margin: 0; accent-color: var(--paper); }
+.split { margin-top: 8px; font-size: 13px; }
+.splitButton { padding: 5px 12px; border-radius: 7px; background: var(--line); font-weight: 650; }
+.splitButton:hover:not(:disabled) { background: #434e94; }
+.splitButton:disabled { opacity: .45; }
+.split .remove { margin-left: auto; }
+.editor > .note { margin-top: 8px; }
 .preview { margin-left: auto; padding: 5px 12px; border-radius: 7px; background: var(--tone); color: var(--ink); font-size: 13px; font-weight: 650; }
 .preview:disabled { opacity: .4; }
 .problem { margin-top: 8px; font-size: 13px; color: var(--energy-8); }

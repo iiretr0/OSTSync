@@ -3,7 +3,8 @@ import test from 'node:test';
 import { imageSites, siteName, sitePattern } from '../extension/lib/access.js';
 import { afterEnd, closestPart, cooldownLeft, listOptions, pagesToRead, playableChoice, shouldSwitch } from '../extension/lib/director.js';
 import { readPages } from '../extension/lib/gemini.js';
-import { checkEdits, countSaved, importSongs, isOld, parsePlaylistId, sizeText, timeText } from '../extension/lib/parts.js';
+import { packState, resumeTime } from '../extension/lib/handover.js';
+import { checkEdits, countSaved, findRoom, importSongs, isOld, isPlayable, middleOf, parsePlaylistId, sizeText, splitDraft, splitProblem, timeText } from '../extension/lib/parts.js';
 
 const part = (start, energy, canLoop = true) => ({ start, end: start + 30, feeling: 'calm', energy, canLoop });
 const songs = [
@@ -85,6 +86,17 @@ test('asks only for the sites it needs', () => {
   assert.equal(siteName('https://img.example/*'), 'img.example');
 });
 
+test('a skipped song keeps its parts, but is not chosen', () => {
+  const skipped = { ...songs[0], edited: true, skipped: 'it is private or was removed' };
+  assert.deepEqual([songs[0], skipped, { ...skipped, skipped: undefined }, { error: 'x' }, undefined].map(isPlayable), [true, false, true, false, false]);
+  assert.deepEqual(listOptions([skipped, songs[1]].filter(isPlayable)).map((o) => o.videoId), ['bbbbbbbbbbb']);
+  assert.deepEqual(countSaved({ a: skipped }, ['a']), { analyzed: 1, unlisted: 0 });
+  const [imported] = importSongs(JSON.stringify([skipped]));
+  assert.deepEqual(imported.parts, songs[0].parts);
+  assert.equal(imported.edited, true);
+  assert.equal(imported.skipped, undefined); // the other browser finds out by itself
+});
+
 test('counts what is saved', () => {
   const saved = { a: { parts: [] }, b: { parts: [] }, c: { error: 'x' } };
   assert.deepEqual(countSaved(saved, ['a', 'c', 'd']), { analyzed: 2, unlisted: 1 });
@@ -153,6 +165,43 @@ test('edited songs can still be exported and imported', () => {
   assert.equal(importSongs(JSON.stringify(songs[0]))[0].edited, undefined); // files from before still work
 });
 
+test('splits a part at a chosen time', () => {
+  const draft = [
+    { start: '0:00', end: '1:00', feeling: 'calm', energy: 2, canLoop: true },
+    { start: '1:00', end: '1:40', feeling: 'loud', energy: 9, canLoop: false },
+  ];
+  const split = splitDraft(draft, 0, ' 0:20.5 ');
+  assert.deepEqual(split.map(({ start, end, energy }) => [start, end, energy]), [['0:00', '0:20.5', 2], ['0:20.5', '1:00', 2], ['1:00', '1:40', 9]]);
+  assert.equal(draft.length, 2);
+  const { parts, valid } = checkEdits(split, 100);
+  assert.equal(valid, true);
+  assert.deepEqual(importSongs(JSON.stringify({ ...songs[0], parts }))[0].parts, parts);
+});
+
+test('explains where a part cannot be split', () => {
+  const long = { start: 10, end: 40 };
+  for (const time of ['0:13', '0:25', '0:37']) assert.equal(splitProblem(long, time), '');
+  for (const time of ['0:05', '0:12', '0:38', '2:00']) assert.equal(splitProblem(long, time), 'Split between 0:13 and 0:37.');
+  assert.match(splitProblem(long, '20'), /like 1:05/);
+  assert.match(splitProblem({ start: 0, end: 5 }, '0:02'), /6 seconds or more/);
+  assert.match(splitProblem({ start: NaN, end: 5 }, '0:02'), /6 seconds or more/);
+  assert.equal(middleOf({ start: 0, end: 61 }), '0:31');
+  assert.equal(middleOf({ start: NaN, end: 61 }), '');
+  assert.equal(splitProblem({ start: 0.5, end: 6.5 }, middleOf({ start: 0.5, end: 6.5 })), '');
+});
+
+test('finds room for a new part', () => {
+  const at = (start, end) => ({ start, end });
+  assert.deepEqual(findRoom([at(0, 30), at(40, 60), at(80, 100)], 100), { start: '1:00', end: '1:20', index: 2 });
+  assert.deepEqual(findRoom([at(20, 100)], 100), { start: '0:00', end: '0:20', index: 0 });
+  assert.deepEqual(findRoom([at(0, 90)], 99.999), { start: '1:30', end: '1:39.99', index: 1 });
+  assert.equal(findRoom([at(0, 50), at(52, 100)], 100), null); // 2 seconds are too short
+  assert.equal(findRoom([at(0, 100), at(10, 20)], 100), null); // overlapping parts
+  assert.deepEqual(findRoom([at(NaN, 50), at(0, 60)], 100), { start: '1:00', end: '1:40', index: 2 });
+});
+
+test('a song needs at least one part', () => assert.equal(checkEdits([], 100).valid, false));
+
 test('the cooldown counts down, and a jump of 4 in energy skips it', () => {
   const at = (energy, start = 0) => ({ videoId: 'x', part: part(start, energy) });
   assert.equal(cooldownLeft(at(5), at(8, 30), 6), 9);
@@ -200,4 +249,21 @@ test('counts every request, also those to backup models', async () => {
   assert.equal(model, 'gemini-3.6-flash');
   await readPages(args); // the used-up model is not asked again
   assert.deepEqual(asked, ['gemini-3.5-flash-lite', 'gemini-3.6-flash', 'gemini-3.6-flash']);
+});
+
+test('hands the music over with its place in the song', () => {
+  const [option] = options;
+  const info = { videoData: { video_id: 'aaaaaaaaaaa' }, currentTime: 12.5 };
+  assert.equal(resumeTime(info, option), 12.5);
+  assert.equal(resumeTime({ ...info, currentTime: 45 }, option), 0); // still in another part: a change was under way
+  assert.equal(resumeTime(info, options[3]), 0); // another song
+  assert.equal(resumeTime({}, option), 0);
+
+  const reading = { tabId: 7, cache: new Map([['page 1', { mood: 'tense', energy: 5, option }]]), timer: 3, wake() {} };
+  const state = packState({ reading, current: option, since: 1, mode: 'follow', info, paused: false });
+  const copy = JSON.parse(JSON.stringify(state)); // how Chrome passes it on
+  assert.equal(copy.time, 12.5);
+  assert.deepEqual(new Map(copy.reading.cache), reading.cache);
+  assert.equal(packState({ reading: null, current: null, info: {} }), null);
+  assert.equal(packState({ reading: null, current: { ...option, preview: true }, info }), null);
 });

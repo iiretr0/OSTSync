@@ -20,7 +20,7 @@
 2. **Analyze once.** Gemini listens to each song and splits it into parts, with a feeling, an energy from 1 to 10, and whether it can loop. The result is saved, so a song is only analyzed again if you ask for it.
 3. **Read.** Open a manga page and press **Start reading**. Gemini looks at the page, picks the best part, and the extension fades to it.
 
-You can play any part by hand. If Gemini got a part wrong, open the song and press **Edit parts**: change its times, feeling, energy or whether it loops, and press **Preview** to hear it. **Export** and **Import** save your songs as a JSON file and load them back.
+You can play any part by hand. If Gemini got a part wrong, open the song and press **Edit parts**: change its times, feeling, energy or whether it loops, and press **Preview** to hear it. If two moods ended up in one part, **Split** it at the time you choose. You can also **Remove** a part, or **Add** one where the song has none. **Export** and **Import** save your songs as a JSON file and load them back.
 
 ## Install
 
@@ -37,7 +37,11 @@ You need Chrome 116 or newer, and a free [Gemini API key](https://aistudio.googl
 
 1. Paste a playlist link, press **Add**, then **Analyze songs**.
 2. Open a manga page, click the extension's icon there, and press **Start reading**. Chrome asks for access to that site the first time.
-3. Keep the side panel open: closing it stops the music.
+3. Close the panel with its **X** if you want more room. The music goes on, and keeps following the story, in a small player window. Click the manga page and that window goes behind your browser.
+
+To stop, press **Stop the music** in the player window, or close it. Click the extension's icon to get the panel back: the music moves into it and the window closes. If the music is paused when you close the panel, no window opens and the session ends.
+
+If your browser is full screen, the player window may open in a space of its own.
 
 ## Saving Gemini requests
 
@@ -53,11 +57,11 @@ The panel also shows what the player is doing: fading, waiting for an ad or load
 
 ## Good to know
 
-- **The video stays visible.** YouTube only allows its player to be embedded when it's visible and not covered, so the player sits at the top of the panel.
-- **Some songs are skipped.** Private, removed or non-embeddable videos can't be played.
+- **The video stays visible.** YouTube only allows its player to be embedded when it's visible and not covered, so the player sits at the top of the panel. YouTube's rules also forbid playing in a hidden player, so when the panel is closed the player gets its own small window instead of disappearing.
+- **Some songs are skipped.** Private, removed or non-embeddable videos can't be played. The parts you saved for them are kept, and **Try again** under the song checks whether it works again.
 - **Gemini's free tier has limits.** It allows 8 hours of YouTube video per day, public videos only, and each model has its own request limits. When one is used up, the next model is tried.
 - **Works on reader sites that show pages as images.** I haven't tested every site, so please [open an issue](../../issues) if yours doesn't work.
-- **Frames aren't supported yet.** Some sites show the reader inside a frame from another site. The panel tells you when that seems to be the case. If you can open the reader in its own tab, it may work there.
+- **Readers inside a frame work too.** Some sites show the reader inside a frame from another site. The panel then names that site and asks you to allow it. If the frame sends you on to yet another site, the panel can't tell which one, so it says it can't read there. Opening the reader in its own tab may help.
 
 ## Layouts and languages
 
@@ -88,6 +92,7 @@ Pages can be in any language. The mood shown in the panel is always in English.
 When you install it, Chrome only mentions www.youtube.com, which the player needs. The rest is asked for when it's needed, and you can take it back under **Site access**:
 
 - **The manga site you're on**, when you press **Start reading**, to see which page is in view and follow you across chapters.
+- **The site of the frame the reader is in**, if the pages are inside a frame from another site. The panel asks only when a large frame seems to hold the reader.
 - **The site its images come from**, if that's a different one. This is only for reading ahead. Without it, pages are read one at a time.
 - **All sites**, only if you choose **Allow all sites**. It saves you the questions, and the click on the icon.
 
