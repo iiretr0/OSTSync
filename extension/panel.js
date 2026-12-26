@@ -395,15 +395,19 @@ chrome.runtime.onMessage.addListener((message, sender) => {
 function updatePage(session, again) {
   const { view } = session;
   const page = findPages(view, layout);
-  const framed = view.frame && view.frame.area > (page ? page.width * page.height : 0);
+  if (again) session.found = false; // possibly a new address
+  // Once pages were found here, a large frame is only an ad.
+  const framed = view.frame && !session.found && view.frame.area > (page ? page.width * page.height : 0);
   $('frame').hidden = !framed;
   if (framed) {
     $('frame').textContent = `The pages here seem to be inside a frame${view.frame.host ? ` from another site, ${view.frame.host}` : ''}. The extension cannot read inside frames yet. If the site lets you open the reader in its own tab, start reading there.`;
+    return say('No manga page can be read here.'); // an image beside the frame is a logo or an ad: do not send it
   }
   if (!page) { // for example the comments below a chapter: the music goes on
     if (!session.page) say('No manga page found yet. Open a chapter, or scroll to a page.');
     return;
   }
+  session.found = true;
   const pages = [page, ...page.ahead].map(({ key }) => key).join('\n');
   const changed = pages !== session.pages;
   if (page.key !== session.page?.key) session.applied = false;
