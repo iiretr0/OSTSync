@@ -42,7 +42,7 @@ export function joinFrames(reports, source = null) {
     const items = view.items.map((item) => ({ ...item, box: place(item.box), url: item.canvas ? item.url + turns : item.url }));
     found.views.push({ frameId, origin: site, view: { viewWidth, viewHeight: height, clip, items } });
 
-    for (const frame of view.frames) {
+    for (const frame of view.frames ?? []) {
       const frameBox = place(frame.box);
       const shown = overlap(clip, frameBox);
       const area = size(shown);

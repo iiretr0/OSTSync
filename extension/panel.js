@@ -587,7 +587,7 @@ chrome.runtime.onMessage.addListener((message, sender) => {
   if (message.type !== 'view' || !reading || sender.tab?.id !== reading.tabId) return;
   const { reports, source } = reading;
   reports.set(sender.frameId, { view: message.view, origin: sender.origin ?? new URL(sender.url).origin });
-  if (message.view.frames.some(({ id }) => id === null)) injectFrames(reading);
+  if (message.view.frames?.some(({ id }) => id === null)) injectFrames(reading);
   updatePage(reading, message.again && [0, source].includes(sender.frameId));
 });
 
