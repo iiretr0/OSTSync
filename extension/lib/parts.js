@@ -88,3 +88,12 @@ export function importSongs(text) {
     return { videoId, title: String(song.title ?? videoId), duration, parts, warnings: [], model: song.model };
   });
 }
+
+/** What is saved: analyzed songs, and how many of them are not in the list. */
+export function countSaved(songs, queue) {
+  const analyzed = Object.keys(songs).filter((id) => songs[id].parts);
+  return { analyzed: analyzed.length, unlisted: analyzed.filter((id) => !queue.includes(id)).length };
+}
+
+/** 512 -> "1 KB", 2500000 -> "2.5 MB" */
+export const sizeText = (bytes) => (bytes < 1e6 ? `${Math.ceil(bytes / 1000)} KB` : `${(bytes / 1e6).toFixed(1)} MB`);

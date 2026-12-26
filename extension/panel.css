@@ -167,6 +167,7 @@ h2 { flex: 1; font-size: 18px; font-weight: 750; letter-spacing: -.02em; }
 #agreed { background: var(--paper); color: var(--ink); }
 .actions button:hover:not(:disabled) { background: var(--line); }
 .actions #agreed:hover { background: #d5dcff; }
+.actions button.asking:not(:disabled) { background: var(--energy-10); color: var(--ink); }
 .actions button:disabled { opacity: .45; }
 
 @media (prefers-reduced-motion: reduce) { #stage { transition: none; } }

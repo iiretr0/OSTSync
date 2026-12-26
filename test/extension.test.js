@@ -3,7 +3,7 @@ import test from 'node:test';
 import { imageSites, siteName, sitePattern } from '../extension/lib/access.js';
 import { afterEnd, listOptions, pagesToRead, shouldSwitch } from '../extension/lib/director.js';
 import { readPages } from '../extension/lib/gemini.js';
-import { importSongs, parsePlaylistId } from '../extension/lib/parts.js';
+import { countSaved, importSongs, parsePlaylistId, sizeText } from '../extension/lib/parts.js';
 
 const part = (start, energy, canLoop = true) => ({ start, end: start + 30, feeling: 'calm', energy, canLoop });
 const songs = [
@@ -76,4 +76,11 @@ test('asks only for the sites it needs', () => {
   assert.deepEqual(imageSites(pages), ['https://img.example/*', 'http://old.example/*']);
   assert.deepEqual(imageSites([]), []);
   assert.equal(siteName('https://img.example/*'), 'img.example');
+});
+
+test('counts what is saved', () => {
+  const saved = { a: { parts: [] }, b: { parts: [] }, c: { error: 'x' } };
+  assert.deepEqual(countSaved(saved, ['a', 'c', 'd']), { analyzed: 2, unlisted: 1 });
+  assert.deepEqual(countSaved({}, []), { analyzed: 0, unlisted: 0 });
+  assert.deepEqual([0, 512, 48_100, 2_500_000].map(sizeText), ['0 KB', '1 KB', '49 KB', '2.5 MB']);
 });

@@ -1,7 +1,7 @@
 import { ALL_SITES, imageSites, siteName, sitePattern } from './lib/access.js';
 import { afterEnd, listOptions, pagesToRead, sameOption, shouldSwitch } from './lib/director.js';
 import { analyzeWithGemini, readPages } from './lib/gemini.js';
-import { importSongs, parsePlaylistId, parseVideoId, validateParts } from './lib/parts.js';
+import { countSaved, importSongs, parsePlaylistId, parseVideoId, sizeText, validateParts } from './lib/parts.js';
 import { Player } from './player.js';
 
 const $ = (id) => document.getElementById(id);
@@ -112,6 +112,7 @@ function render() {
   $('load').querySelector('button').disabled = !player.ready || analyzing || !!reading;
   $('clear').disabled = $('import').disabled = analyzing || !!reading;
   showAccess();
+  showSaved();
   const drawn = queue.map(songRow);
   const shown = $('songs').children;
   if (drawn.length !== shown.length) $('songs').replaceChildren(...drawn);
@@ -245,6 +246,44 @@ $('files').onchange = async () => {
   render();
 };
 $('clear').onclick = async () => { queue = []; await player.stop(); current = null; await save(); say('List cleared. Saved analyses are kept.'); render(); };
+
+// --- Saved data ---
+
+const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+
+async function showSaved() {
+  const { analyzed, unlisted } = countSaved(songs, queue);
+  const pages = reading?.cache.size ?? 0;
+  $('answers').textContent = `Page answers: ${pages}. They are forgotten when you stop reading. Page pictures are never saved.`;
+  $('deleteSongs').disabled = !analyzed || analyzing || !!reading;
+  $('forgetPages').disabled = !pages;
+  const size = sizeText(await chrome.storage.local.getBytesInUse('songs'));
+  $('saved').textContent = analyzed ? `${plural(analyzed, 'analyzed song')}, ${size}${unlisted ? `. ${unlisted} not in your list` : ''}.` : 'No analyzed songs are saved.';
+}
+
+/** The first click only asks, because analyzing again uses up Gemini's limits. */
+function askDelete(asking) {
+  $('deleteSongs').textContent = asking ? `Delete for ${plural(countSaved(songs, queue).analyzed, 'song')}? Click again` : 'Delete saved analyses';
+  $('deleteSongs').classList.toggle('asking', asking);
+}
+$('deleteSongs').onblur = () => askDelete(false);
+$('deleteSongs').onclick = async () => {
+  if (!$('deleteSongs').classList.contains('asking')) return askDelete(true);
+  askDelete(false);
+  songs = Object.fromEntries(queue.map((id) => [id, { videoId: id, title: songs[id]?.title }]));
+  current = null;
+  await save();
+  render();
+  say('Saved analyses deleted. Your list is kept.');
+  await player.stop();
+};
+$('forgetPages').onclick = () => {
+  for (const pages of [reading.cache, reading.failed, reading.loading]) pages.clear();
+  reading.applied = false;
+  say('Page answers forgotten. Reading this page again…');
+  showAhead(reading);
+  readAhead(reading);
+};
 
 // --- Reading ---
 
@@ -427,6 +466,7 @@ async function loadAhead(session, pages) {
 function showAhead(session) {
   const { page, cache, failed } = session;
   showBlocked(session);
+  showSaved();
   const known = page.ahead.filter((next) => cache.has(next.key)).length;
   const readable = page.ahead.filter((next) => !failed.has(next.key)).length;
   $('ahead').textContent = readable ? `Next pages ready: ${known} of ${readable}`
