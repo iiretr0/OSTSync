@@ -77,8 +77,8 @@ button:disabled { cursor: default; }
 #state { padding: 3px 10px; border-radius: 99px; background: #12183a26; font-variant-numeric: tabular-nums; }
 #retry { padding: 3px 12px; border-radius: 99px; background: var(--ink); color: #fff; font-weight: 650; }
 #blocked { margin-top: 10px; font-size: 13px; overflow-wrap: anywhere; }
-#blocked button { margin-top: 6px; padding: 5px 12px; border-radius: 7px; background: #12183a26; font-weight: 650; }
-#blocked button:hover { background: #12183a40; }
+#blocked button, #frame button { margin-top: 6px; padding: 5px 12px; border-radius: 7px; background: #12183a26; font-weight: 650; }
+#blocked button:hover, #frame button:hover { background: #12183a40; }
 
 .controls { display: flex; align-items: center; gap: 16px; margin-top: 18px; }
 #read { flex: 1 1 55%; padding: 12px 10px; border-radius: 10px; background: var(--ink); color: #fff; font-size: 15px; font-weight: 650; white-space: nowrap; }

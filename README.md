@@ -57,7 +57,7 @@ The panel also shows what the player is doing: fading, waiting for an ad or load
 - **Some songs are skipped.** Private, removed or non-embeddable videos can't be played. The parts you saved for them are kept, and **Try again** under the song checks whether it works again.
 - **Gemini's free tier has limits.** It allows 8 hours of YouTube video per day, public videos only, and each model has its own request limits. When one is used up, the next model is tried.
 - **Works on reader sites that show pages as images.** I haven't tested every site, so please [open an issue](../../issues) if yours doesn't work.
-- **Frames aren't supported yet.** Some sites show the reader inside a frame from another site. The panel tells you when that seems to be the case. If you can open the reader in its own tab, it may work there.
+- **Readers inside a frame work too.** Some sites show the reader inside a frame from another site. The panel then names that site and asks you to allow it. If the frame sends you on to yet another site, the panel can't tell which one, so it says it can't read there. Opening the reader in its own tab may help.
 
 ## Layouts and languages
 
@@ -88,6 +88,7 @@ Pages can be in any language. The mood shown in the panel is always in English.
 When you install it, Chrome only mentions www.youtube.com, which the player needs. The rest is asked for when it's needed, and you can take it back under **Site access**:
 
 - **The manga site you're on**, when you press **Start reading**, to see which page is in view and follow you across chapters.
+- **The site of the frame the reader is in**, if the pages are inside a frame from another site. The panel asks only when a large frame seems to hold the reader.
 - **The site its images come from**, if that's a different one. This is only for reading ahead. Without it, pages are read one at a time.
 - **All sites**, only if you choose **Allow all sites**. It saves you the questions, and the click on the icon.
 
