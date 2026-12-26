@@ -102,3 +102,18 @@ test('marks analyses older than 30 days, and keeps their date when shared', () =
   assert.equal(importSongs(JSON.stringify(song))[0].analyzedAt, 5 * day);
   assert.equal(importSongs(JSON.stringify({ ...song, analyzedAt: 'x' }))[0].analyzedAt, undefined);
 });
+
+test('tells Gemini the reading direction, and expects any language', async () => {
+  let text;
+  const fetchImpl = async (url, { body }) => {
+    text = JSON.parse(body).input.at(-1).text;
+    return Response.json({ status: 'completed', steps: [{ type: 'model_output', content: [{ type: 'text', text: '{"pages":[{"mood":"calm","energy":2,"choice":0}]}' }] }] });
+  };
+  const ask = async (direction) => { await readPages({ images: ['a'], options, apiKey: 'k', fetchImpl, direction }); return text; };
+  assert.match(await ask('rtl'), /from right to left/);
+  assert.match(await ask('ltr'), /from left to right/);
+  assert.match(await ask('vertical'), /vertical strip/);
+  assert.doesNotMatch(await ask(''), /right to left|left to right|vertical strip|undefined/);
+  assert.match(text, /any language/);
+  assert.match(text, /mood in English/);
+});

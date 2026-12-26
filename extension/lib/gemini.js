@@ -41,6 +41,7 @@ export function buildRequest(videoId, duration, model) {
         text: `This video is ${clock(duration)} long. Its music will be used as a reading soundtrack.
 Listen to the audio and split the whole video into consecutive parts wherever the music clearly changes
 (intro, build-up, drop, quiet section, ending). Judge the music, not the pictures.
+The song may be in any language. Describe each feeling in English.
 Aim for parts of 15 seconds or more, with no overlaps and no gaps.
 Use MM:SS times and never go past ${clock(duration)}.`,
       },
@@ -170,9 +171,18 @@ const PAGES_SCHEMA = {
   required: ['pages'],
 };
 
-/** Reads manga pages in order (base64 JPEGs) and picks a music part for each. `options` come from listOptions(). */
+const DIRECTIONS = {
+  rtl: 'Panels and facing pages are read from right to left.',
+  ltr: 'Panels and facing pages are read from left to right.',
+  vertical: 'The images are cut from a vertical strip, read from top to bottom. A scene may start in one image and end in the next.',
+};
+
+/**
+ * Reads manga pages in order (base64 JPEGs) and picks a music part for each. `options` come from listOptions(),
+ * `direction` from findPages().
+ */
 export async function readPages({
-  images, options, currentIndex = -1, previousMood = '', apiKey, fetchImpl = (...args) => fetch(...args),
+  images, options, currentIndex = -1, previousMood = '', direction = '', apiKey, fetchImpl = (...args) => fetch(...args),
   retryDelay = 1_000, timeout = 30_000, onProgress = () => {},
 }) {
   // Each title is written once, above its parts: with a long playlist this list is most of the request.
@@ -180,8 +190,11 @@ export async function readPages({
     const heading = o.videoId === options[i - 1]?.videoId ? '' : `"${o.title}"\n`;
     return `${heading}${i}. ${o.part.feeling}, energy ${o.part.energy}`;
   }).join('\n');
-  const text = `You choose background music for someone reading manga. Above are ${images.length} page image(s) in reading order.
-For each page, judge the mood of the scene from the drawing and any dialogue, then choose the best music part by number.
+  const text = `You choose background music for someone reading a comic (manga, manhwa, manhua, webtoon or other).
+Above are ${images.length} page image(s) in reading order. One image may show two facing pages.
+${DIRECTIONS[direction] ?? ''}
+For each image, judge the mood of the scene from the drawing and any dialogue, then choose the best music part by number.
+The text may be in any language and script. If you cannot read it, judge from the drawing alone. Describe the mood in English.
 Keep the same part from page to page unless the mood clearly changes.
 ${previousMood ? `The page before these felt: ${previousMood}.` : ''}
 ${currentIndex >= 0 ? `Part ${currentIndex} is playing now.` : ''}

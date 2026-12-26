@@ -576,7 +576,7 @@ async function readAhead(session) {
       }
       session.nextRequest = Date.now() + PAGE_GAP_MS;
       const { pages } = await readPages({
-        images: loaded.map(({ image }) => image), options, apiKey, previousMood: session.mood,
+        images: loaded.map(({ image }) => image), options, apiKey, previousMood: session.mood, direction: page.direction,
         currentIndex: options.findIndex((option) => sameOption(option, current)),
       });
       loaded.forEach(({ key }, i) => {
