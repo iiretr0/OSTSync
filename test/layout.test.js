@@ -75,6 +75,21 @@ test('a row scrolled sideways follows the reading direction', () => {
   assert.deepEqual(keys(find(leftwards.toReversed(), 'ltr')), ['a#0']); // the last page of a comic
 });
 
+test('pages that a slider keeps out of sight are not in view', () => {
+  const clip = { left: 200, top: 0, width: 600, height: 850 };
+  const slide = (from, width, urls, more) => urls.split('').map((url, i) => ({ ...img(url, 200 + (i - from) * width, 0, width), clip, ...more }));
+  assert.deepEqual(keys(find(slide(1, 600, 'abcde'))), ['b#0', 'c#0', 'd#0', 'e#0']);
+  assert.deepEqual(keys(find(slide(1, 400, 'abc', { clip: { left: 200, top: 0, width: 400, height: 850 } }))), ['b#0', 'c#0']); // not a pair, though both fit the window
+  const page = find(slide(2, 300, 'abcdef'));
+  assert.deepEqual([keys(page), page.x, page.width], [['c d', 'e f'], 200, 600]);
+  // Each page in a box of its own, which the slider cuts off too.
+  const boxed = slide(2, 300, 'abcdef').map((item) => {
+    const left = Math.max(item.box.left, 200);
+    return { ...item, clip: { ...clip, left, width: Math.max(0, Math.min(item.box.left + 300, 800) - left) } };
+  });
+  assert.deepEqual([keys(find(boxed)), find(boxed).width], [['c d', 'e f'], 600]);
+});
+
 test('drawn pages (canvas) are read only when in view', () => {
   const canvas = (url, left, top, width) => ({ ...img(url, left, top, width), canvas: true });
   assert.deepEqual(keys(find([canvas('a', 200, 0, 600), canvas('b', 200, 850, 600)])), ['a#0']);

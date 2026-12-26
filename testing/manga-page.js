@@ -21,10 +21,12 @@ export function openMangaPage() {
     onMessage: { addListener: (f) => listeners.add(f), removeListener: (f) => listeners.delete(f) },
   } };
   Object.assign(window, {
+    Date: globalThis.Date,
     setTimeout: (...args) => setTimeout(...args), clearTimeout: (id) => clearTimeout(id),
     setInterval: (...args) => setInterval(...args), clearInterval: (id) => clearInterval(id),
   });
   Object.defineProperty(document, 'visibilityState', { get: () => (visible ? 'visible' : 'hidden') });
+  Object.defineProperty(document, 'scrollingElement', { get: () => document.documentElement });
   Object.defineProperty(document, 'hidden', { get: () => !visible });
 
   const isShown = (el) => { for (let e = el; e; e = e.parentElement) if (window.getComputedStyle(e).display === 'none') return false; return true; };
@@ -69,7 +71,7 @@ export function openMangaPage() {
       return canvas;
     },
     watch: () => window.eval(WATCHER),
-    scrollTo(screen) { scrolled = screen * window.innerHeight; fire(document, 'scroll'); },
+    scrollTo(screen) { document.documentElement.scrollTop = scrolled = screen * window.innerHeight; fire(document, 'scroll'); },
     press(key) { document.body.dispatchEvent(new window.KeyboardEvent('keydown', { key, bubbles: true })); },
     click(el = document.body) { el.dispatchEvent(new window.MouseEvent('click', { bubbles: true })); },
     setVisible(value) { visible = value; fire(document, 'visibilitychange'); },

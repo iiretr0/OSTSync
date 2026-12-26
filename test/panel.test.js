@@ -237,6 +237,47 @@ test('ends on the page where the reader stops after quick turns', async () => {
   assert.equal(panel.gemini.asked.length, 1);
 });
 
+test('never takes the picture of one page for another when the reader turns just then', async () => {
+  const panel = await startReading(quiet, quiet, quiet, quiet, fight, warm);
+  panel.allowed.clear(); // so that pages are read from the screen
+  panel.turnTo(5);
+  panel.showPage(6, { count: 6, reported: false });
+  await advance(10_000);
+  assert.ok(!panel.gemini.asked.flat().includes('page-5'));
+  assert.equal(panel.gemini.asked.at(-1)[0], 'page-6');
+  panel.turnTo(5);
+  await advance(COOLDOWN + CHANGED);
+  assert.equal(panel.shown, 'open battle', 'page 5 did not get the mood of page 6');
+});
+
+test('throws away a picture when the page turns while it is taken', async () => {
+  const panel = await startReading(quiet, quiet, quiet, quiet, quiet, quiet, quiet, quiet, fight, quiet);
+  const take = panel.chrome.tabs.captureVisibleTab;
+  let taken = 0;
+  panel.chrome.tabs.captureVisibleTab = async () => {
+    if (!taken++) panel.showPage(9, { count: 10, reported: false });
+    return take();
+  };
+  panel.turnTo(6); // jumped over pages that are not known yet
+  await advance(COOLDOWN + CHANGED);
+  assert.ok(taken > 1);
+  assert.equal(panel.gemini.asked[1][0], 'page-9');
+  assert.equal(panel.shown, 'open battle');
+});
+
+test('does not photograph what is below the chapter, and reads the page when the reader is back', async () => {
+  const panel = await startReading(quiet, quiet, quiet, quiet, fight);
+  panel.allowed.clear();
+  panel.turnTo(5);
+  panel.showPage(6, { count: 5, reported: false }); // the comments
+  await advance(10_000);
+  assert.equal(panel.gemini.asked.length, 1);
+  panel.turnTo(5);
+  await advance(CHANGED + 6_000);
+  assert.deepEqual(panel.gemini.asked[1], ['page-5']);
+  assert.equal(panel.shown, 'open battle');
+});
+
 test('does not ask again about a page that is reported again', async () => {
   const panel = await startReading(quiet, fight);
   for (let i = 0; i < 3; i++) { panel.turnTo(1); await advance(6_000); }
@@ -254,13 +295,17 @@ test('ignores pages in other tabs', async () => {
 test('watches the next chapter when the tab has loaded it, and only that tab', async () => {
   const panel = await startReading(quiet);
   const before = panel.injected.length;
+  panel.chrome.tabs.onUpdated.emit(TAB + 1, { status: 'loading' }, {});
   panel.chrome.tabs.onUpdated.emit(TAB + 1, { status: 'complete' }, {});
-  panel.chrome.tabs.onUpdated.emit(TAB, { status: 'loading' }, {});
+  panel.chrome.tabs.onUpdated.emit(TAB, { title: 'Chapter 2' }, {});
   await advance(500);
   assert.equal(panel.injected.length, before);
-  panel.chrome.tabs.onUpdated.emit(TAB, { status: 'complete' }, {});
+  panel.chrome.tabs.onUpdated.emit(TAB, { status: 'loading' }, {}); // its ads may take long to load
   await advance(500);
   assert.deepEqual(panel.injected.slice(before), [TAB]);
+  panel.chrome.tabs.onUpdated.emit(TAB, { status: 'complete' }, {});
+  await advance(500);
+  assert.deepEqual(panel.injected.slice(before), [TAB, TAB]);
   assert.equal(panel.youtube.heard, CALM, 'the music goes on between chapters');
 });
 

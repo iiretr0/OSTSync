@@ -38,8 +38,10 @@ export function joinFrames(reports, source = null) {
       left: box.left + inner.left * scale, top: box.top + inner.top * scale, width: inner.width * scale, height: inner.height * scale,
     };
     const site = /^https?:/.test(origin) ? origin : from; // a frame written by its page has no address of its own
-    // A click outside the frame can turn a drawn page too.
-    const items = view.items.map((item) => ({ ...item, box: place(item.box), url: item.canvas ? item.url + turns : item.url }));
+    // A click outside the frame can turn a drawn page too. `known` says that its address tells what is drawn.
+    const items = view.items.map((item) => ({
+      ...item, box: place(item.box), url: item.canvas && !item.known ? item.url + turns : item.url, ...(item.clip && { clip: place(item.clip) }),
+    }));
     found.views.push({ frameId, origin: site, view: { viewWidth, viewHeight: height, clip, items } });
 
     for (const frame of view.frames ?? []) {

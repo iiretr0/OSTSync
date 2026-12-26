@@ -121,6 +121,43 @@ test('notices a turn in readers that draw their pages, by click or by key', asyn
   assert.equal(new Set(pages).size, 3, 'each turn is a new page');
 });
 
+test('notices a page that moved without any event', async () => {
+  const manga = await openStrip();
+  for (const [i, img] of [...manga.document.images].entries()) img.place.top = (i - 2) * manga.window.innerHeight;
+  await advance(2_500);
+  assert.deepEqual(manga.inView, [url(3)]);
+});
+
+test('follows a slow scroll that does not stop, but not a fast one', async () => {
+  const manga = await openStrip(40);
+  const scroll = async (from, step) => {
+    const before = manga.views.length;
+    for (let i = 0; i < 80; i++) { manga.scrollTo(from + i * step); await advance(100); }
+    return manga.views.length - before;
+  };
+  assert.ok(await scroll(0, 0.03) >= 2);
+  await advance(SETTLED);
+  assert.equal(await scroll(3, 0.3), 0);
+});
+
+test('answers the panel with what is on screen at that moment', async () => {
+  const manga = await openStrip();
+  manga.scrollTo(3);
+  const { items } = await manga.ask({ type: 'look' });
+  assert.equal(items.findIndex(({ box }) => box.top === 0), 3);
+});
+
+test('a modifier key does not turn a drawn page', async () => {
+  const manga = openMangaPage();
+  manga.addCanvas();
+  manga.watch();
+  await advance(SETTLED);
+  const before = manga.inView.join();
+  manga.press('Shift');
+  await advance(SETTLED);
+  assert.equal(manga.inView.join(), before);
+});
+
 test('knows upcoming images that the site has not loaded yet', async () => {
   const manga = openMangaPage();
   manga.addImage({ src: url(1) });

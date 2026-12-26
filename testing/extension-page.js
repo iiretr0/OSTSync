@@ -78,6 +78,7 @@ export async function openPanel(saved = {}) {
   const injected = []; // tabs where the watcher was started
   const allowed = new Set();
   let inView = 'no page';
+  let view = null; // what the watcher sees in the tab
   fakePictures();
 
   const port = { postMessage: () => {}, onDisconnect: chromeEvent() };
@@ -96,7 +97,7 @@ export async function openPanel(saved = {}) {
     onAdded: chromeEvent(), onRemoved: chromeEvent(),
   };
   chrome.tabs = {
-    query: async () => [tab], get: async () => tab, sendMessage: async () => null,
+    query: async () => [tab], get: async () => tab, sendMessage: async (tabId, { type }) => (type === 'look' ? view : null),
     captureVisibleTab: async () => `data:image/jpeg,${inView}`,
     onUpdated: chromeEvent(), onRemoved: chromeEvent(),
   };
@@ -110,14 +111,19 @@ export async function openPanel(saved = {}) {
     throw new Error(`Unexpected request to ${url}`);
   };
 
-  /** What the watcher reports when page `number` of `count` fills the screen, with the others below it. */
-  const showPage = (number, { count = number, tabId = TAB, chapter = MANGA } = {}) => {
+  /**
+   * What the watcher reports when page `number` of `count` fills the screen, with the others below it. Not `reported`
+   * is the moment between a page turn and its report.
+   */
+  const showPage = (number, { count = number, tabId = TAB, chapter = MANGA, reported = true } = {}) => {
     const items = Array.from({ length: count }, (_, i) => ({
       url: `https://img.example/page-${i + 1}`, box: { left: 100, top: (i + 1 - number) * 1200, width: 600, height: 900 }, ratio: 600 / 900, canvas: false,
     }));
-    if (tabId === TAB) inView = `page-${number}`;
+    const seen = { viewWidth: 800, viewHeight: 900, items, frame: null };
+    if (tabId === TAB) { inView = `page-${number}`; view = seen; }
+    if (!reported) return;
     const sender = { tab: { ...tab, id: tabId }, frameId: 0, url: chapter };
-    chrome.runtime.onMessage.emit({ type: 'view', view: { viewWidth: 800, viewHeight: 900, items, frame: null }, again: false }, sender, () => {});
+    chrome.runtime.onMessage.emit({ type: 'view', view: seen, again: false }, sender, () => {});
   };
 
   let loaded = false;
@@ -127,7 +133,7 @@ export async function openPanel(saved = {}) {
   if (problem) throw problem;
 
   return {
-    ...page, $, gemini, store, tab, injected, showPage, allow: (site) => allowed.add(site),
+    ...page, $, gemini, store, tab, allowed, injected, showPage, allow: (site) => allowed.add(site),
     /** The feeling of the part that the panel shows as playing, or null. */
     get shown() { return $('now').hidden ? null : $('feeling').textContent; },
     partButton: (feeling) => [...window.document.querySelectorAll('#songs button.part')].find((b) => b.textContent.startsWith(feeling)),

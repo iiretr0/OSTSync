@@ -60,7 +60,7 @@ The panel also shows what the player is doing: fading, waiting for an ad or load
 - **The video stays visible.** YouTube only allows its player to be embedded when it's visible and not covered, so the player sits at the top of the panel. YouTube's rules also forbid playing in a hidden player, so when the panel is closed the player gets its own small window instead of disappearing.
 - **Some songs are skipped.** Private, removed or non-embeddable videos can't be played. The parts you saved for them are kept, and **Try again** under the song checks whether it works again.
 - **Gemini's free tier has limits.** It allows 8 hours of YouTube video per day, public videos only, and each model has its own request limits. When one is used up, the next model is tried.
-- **Works on reader sites that show pages as images.** I haven't tested every site, so please [open an issue](../../issues) if yours doesn't work.
+- **It adapts to the site's way of turning pages.** Clicking, arrow keys, swiping, scrolling, page menus and jumps all work the same, because the extension looks at what is on screen afterwards instead of at how you got there. If you skip pages, only the page where you stop counts. I haven't tested every site, so please [open an issue](../../issues) if yours doesn't work.
 - **Readers inside a frame work too.** Some sites show the reader inside a frame from another site. The panel then names that site and asks you to allow it. If the frame sends you on to yet another site, the panel can't tell which one, so it says it can't read there. Opening the reader in its own tab may help.
 
 ## Layouts and languages
@@ -71,6 +71,7 @@ The panel also shows what the player is doing: fading, waiting for an ad or load
 | Two facing pages | Both pages together |
 | Webtoon as one long image | One screen of it at a time |
 | Webtoon cut into short pieces | About one screen of pieces |
+| Pages that slide, fade or lie on top of each other | The one you can see |
 
 **Automatic** works out the layout by itself. If pages are read in the wrong order, choose **Right to left**, **Left to right** or **Vertical strip** under **Layout** in the panel.
 

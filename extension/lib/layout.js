@@ -3,6 +3,7 @@
 // watcher.js reports a view: { viewWidth, viewHeight, items }. For a frame, frames.js adds clip, the part of the
 // window it shows in: { left, top, width, height }. The items are the images and canvases in
 // document order: { url, box: { left, top, width, height } or null when not shown, ratio: width / height, canvas }.
+// An item in a box that cuts off what sticks out, such as a slider, also has clip: where that box is.
 //
 // A page is one image, two facing images, one screen of a long image, or a screenful of short stacked images.
 export const LAYOUTS = ['auto', 'rtl', 'ltr', 'vertical'];
@@ -14,13 +15,13 @@ const overlap = (startA, lengthA, startB, lengthB) => Math.min(startA + lengthA,
 
 const clipOf = ({ clip, viewWidth, viewHeight }) => clip ?? { left: 0, top: 0, width: viewWidth, height: viewHeight };
 
-/** The part of a box that is on screen, or null. */
-function onScreen(box, view) {
-  const clip = clipOf(view);
-  const x = Math.max(clip.left, box.left);
-  const y = Math.max(clip.top, box.top);
-  const width = Math.min(clip.left + clip.width, box.left + box.width) - x;
-  const height = Math.min(clip.top + clip.height, box.top + box.height) - y;
+/** The part of a box that is on screen, or null. `cut` is where the box around it is, if one cuts it off. */
+function onScreen(box, view, cut) {
+  const limits = [clipOf(view), box, ...(cut ? [cut] : [])];
+  const x = Math.max(...limits.map(({ left }) => left));
+  const y = Math.max(...limits.map(({ top }) => top));
+  const width = Math.min(...limits.map((limit) => limit.left + limit.width)) - x;
+  const height = Math.min(...limits.map((limit) => limit.top + limit.height)) - y;
   return width > 0 && height > 0 ? { x, y, width, height } : null;
 }
 
@@ -34,6 +35,12 @@ function around(boxes) {
     width: Math.max(...boxes.map((b) => b.left + b.width)) - left,
     height: Math.max(...boxes.map((b) => b.top + b.height)) - top,
   };
+}
+
+/** Where these items can show, or undefined when nothing cuts them off. */
+function clipAround(items) {
+  const clips = items.map(({ clip }) => clip);
+  return clips.every(Boolean) ? around(clips.some(area) ? clips.filter(area) : clips) : undefined;
 }
 
 /** Side by side, not one above or behind the other. */
@@ -68,7 +75,11 @@ function rowDirection(items) {
 
 /** The two facing pages in view, if the reader shows two at a time. Returns the first one's position. */
 function findSpread(items, best, view) {
-  const shown = (item) => (item.box ? area(onScreen({ ...item.box, top: clipOf(view).top, height: 1 }, view)) / item.box.width : 0);
+  const shown = ({ box, clip }) => { // how much of its width
+    if (!box) return 0;
+    const tall = (rect) => rect && { ...rect, top: clipOf(view).top, height: 1 };
+    return clip && !area(clip) ? 0 : area(onScreen(tall(box), view, tall(clip))) / box.width;
+  };
   const at = items.indexOf(best);
   const start = [at, at - 1].find((i) => {
     const [a, b] = [items[i], items[i + 1]];
@@ -102,7 +113,7 @@ function cutIntoPages(items, start, { view, layout, best, spread }) {
     if (isPair(item, next)) {
       const swap = item.box && next.box ? item.box.left > next.box.left : firstOnRight;
       const box = item.box && next.box ? around([item.box, next.box]) : null;
-      pages.push({ key: `${item.url} ${next.url}`, urls: swap ? [next.url, item.url] : [item.url, next.url], across: true, box, whole: box, canvas: item.canvas });
+      pages.push({ key: `${item.url} ${next.url}`, urls: swap ? [next.url, item.url] : [item.url, next.url], across: true, box, whole: box, clip: clipAround([item, next]), canvas: item.canvas });
       i++;
     } else if (isShort(item) && isShort(next) && stacked(item, next, viewHeight)) {
       const run = [item];
@@ -116,7 +127,7 @@ function cutIntoPages(items, start, { view, layout, best, spread }) {
       }
       groups.forEach((group, n) => pages.push({
         key: group.length > 1 ? group.map(({ url }) => url).join(' ') : `${group[0].url}#0`,
-        urls: group.map(({ url }) => url), box: around(group.map(({ box }) => box)), whole, strip: true,
+        urls: group.map(({ url }) => url), box: around(group.map(({ box }) => box)), whole, clip: clipAround(run), strip: true,
         slice: 0, cssWidth: whole.width, viewHeight,
         open: n === groups.length - 1 && !!items[i + 1] && !items[i + 1].box, // more may be added when the next piece loads
       }));
@@ -125,7 +136,7 @@ function cutIntoPages(items, start, { view, layout, best, spread }) {
       const slices = box && box.height > LONG * viewHeight ? Math.ceil(box.height / viewHeight) : 1;
       for (let slice = 0; slice < slices; slice++) {
         const cut = slices > 1 ? { ...box, top: box.top + slice * viewHeight, height: Math.min(viewHeight, box.height - slice * viewHeight) } : box;
-        pages.push({ key: `${url}#${slice}`, urls: [url], slice, box: cut, whole: box, canvas, strip: slices > 1, cssWidth: box?.width ?? best.box.width, viewHeight });
+        pages.push({ key: `${url}#${slice}`, urls: [url], slice, box: cut, whole: box, clip: item.clip, canvas, strip: slices > 1, cssWidth: box?.width ?? best.box.width, viewHeight });
       }
     }
   }
@@ -137,9 +148,9 @@ function cutIntoPages(items, start, { view, layout, best, spread }) {
  * `direction` is 'rtl', 'ltr', 'vertical', or '' when unknown.
  */
 export function findPages(view, layout = 'auto') {
-  const seen = (box) => area(box && onScreen(box, view));
+  const seen = (item) => area(item?.box && onScreen(item.box, view, item.clip)); // of an item or a page
   let best = null;
-  for (const item of view.items) if (seen(item.box) > seen(best?.box)) best = item;
+  for (const item of view.items) if (seen(item) > seen(best)) best = item;
   if (!best) return null;
 
   let items = view.items.filter((item) => !item.box || item.box.width >= 0.4 * best.box.width); // no covers, ads, avatars
@@ -155,9 +166,9 @@ export function findPages(view, layout = 'auto') {
 
   const pages = cutIntoPages(items, start, { view, layout, best, spread: spreadAt >= 0 });
   let at = 0;
-  pages.forEach((page, i) => { if (seen(page.box) > seen(pages[at].box)) at = i; });
+  pages.forEach((page, i) => { if (seen(page) > seen(pages[at])) at = i; });
   const page = pages[at];
-  const rect = onScreen(page.whole, view);
+  const rect = onScreen(page.whole, view, page.clip);
   if (!rect || rect.width < MIN_SIZE || rect.height < MIN_SIZE) return null;
 
   const ahead = [];
