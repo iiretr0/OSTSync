@@ -2,7 +2,7 @@ import { ALL_SITES, imageSites, siteName, sitePattern } from './lib/access.js';
 import { MIN_PLAY_SECONDS, MOODS, afterEnd, closestPart, cooldownLeft, listOptions, pagesToRead, playableChoice, sameOption } from './lib/director.js';
 import { MODELS, analyzeWithGemini, readPages } from './lib/gemini.js';
 import { LAYOUTS, findPages } from './lib/layout.js';
-import { OLD_AFTER_DAYS, checkEdits, countSaved, importSongs, isOld, parsePlaylistId, parseVideoId, sizeText, timeText, validateParts } from './lib/parts.js';
+import { OLD_AFTER_DAYS, checkEdits, countSaved, importSongs, isOld, isPlayable, parsePlaylistId, parseVideoId, sizeText, timeText, validateParts } from './lib/parts.js';
 import { Player } from './player.js';
 
 const $ = (id) => document.getElementById(id);
@@ -16,7 +16,7 @@ const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const player = new Player();
 let apiKey = '';
 let queue = [];  // video IDs in playlist order
-let songs = {};  // video ID -> { title, duration, parts, skipped, error }
+let songs = {};  // video ID -> { title, duration, parts, skipped, error }. `skipped` says why YouTube refused it
 let analyzing = false;
 let reading = null; // { tabId, windowId, origin, page, applied, cache, failed, busy, mood }
 let current = null; // the option chosen last
@@ -31,7 +31,7 @@ const opened = new Map(); // video ID -> whether the reader opened or closed its
 const rows = new Map(); // video ID -> its drawn row, and what the row was drawn from
 
 const save = () => chrome.storage.local.set({ queue, songs });
-const ready = () => queue.map((id) => songs[id]).filter((song) => song?.parts);
+const ready = () => queue.map((id) => songs[id]).filter(isPlayable);
 const unfinished = () => queue.filter((id) => !songs[id]?.parts && !songs[id]?.skipped);
 
 const el = (tag, values) => Object.assign(document.createElement(tag), values);
@@ -70,13 +70,14 @@ function drawSong(id, open) {
   if (!song.parts) {
     const text = song.skipped ? `Skipped: ${song.skipped}` : song.error ? `Failed: ${song.error}` : song.progress ?? 'Not analyzed yet';
     li.append(name, el('div', { className: 'note', textContent: text }));
+    if (song.skipped) li.append(el('button', { className: 'quiet', textContent: 'Try again', disabled: analyzing || !!reading, onclick: () => analyze([id]) }));
     return li;
   }
   const details = el('details', { open });
   const summary = el('summary', { onclick: () => opened.set(id, !details.open) });
   const strip = el('div', { className: 'strip' });
   fillStrip(strip, id, song.parts);
-  const note = song.progress ?? (song.error ? `Could not analyze again: ${song.error}` : isOld(song, Date.now()) ? `Analyzed over ${OLD_AFTER_DAYS} days ago` : '');
+  const note = song.progress ?? (song.skipped ? `Skipped: ${song.skipped}. Its parts are kept.` : song.error ? `Could not analyze again: ${song.error}` : isOld(song, Date.now()) ? `Analyzed over ${OLD_AFTER_DAYS} days ago` : '');
   summary.append(name, strip, el('div', { className: 'note', textContent: note }));
   const list = el('div', { className: 'parts' });
   for (const part of song.parts) {
@@ -103,6 +104,10 @@ function drawSong(id, open) {
   list.append(actions);
   details.append(summary, list);
   li.append(details);
+  if (song.skipped) { // playing it is the only way to find out whether YouTube allows it again
+    const option = { videoId: id, title: song.title ?? id, part: song.parts[0] };
+    li.append(el('button', { className: 'quiet', textContent: 'Try again', disabled: analyzing, onclick: () => playOption(option) }));
+  }
   return li;
 }
 
@@ -171,7 +176,7 @@ function drawEditor({ id, draft }) {
   form.onsubmit = async (event) => {
     event.preventDefault();
     if (!checked.valid) return;
-    songs[id] = { ...song, parts: checked.parts.toSorted((a, b) => a.start - b.start), edited: true };
+    songs[id] = { ...songs[id], parts: checked.parts.toSorted((a, b) => a.start - b.start), edited: true };
     await save();
     stopEditing('Changes saved.');
   };
@@ -242,6 +247,8 @@ function render() {
 
 async function playOption(option) {
   const looping = sameOption(option, current); // the cooldown counts from when this music was new
+  const before = current;
+  const retrying = !!songs[option.videoId]?.skipped;
   current = option;
   failedOption = null;
   if (!looping) since = Date.now();
@@ -251,17 +258,24 @@ async function playOption(option) {
     if (await player.play(option)) {
       if (!looping) since = Date.now();
       say(`Playing from ${clock(option.part.start)}.${reading?.mood ? ` This page: ${reading.mood}` : ''}`);
+      if (songs[option.videoId]?.skipped) { // it plays again, so it may be chosen again
+        songs[option.videoId] = { ...songs[option.videoId], skipped: undefined };
+        render();
+        await save();
+      }
     }
   } catch (error) {
     say(`“${option.title}”: ${error.message}.`);
     if (current === option) current = null; // nothing is playing, so the next page may choose again
     if (!player.unplayable) failedOption = option;
-    if (player.unplayable && songs[option.videoId]) { // unplayable, so do not choose it again
-      songs[option.videoId] = { ...songs[option.videoId], parts: undefined, skipped: error.message };
-      if (editing?.id === option.videoId) editing = null;
+    if (player.unplayable && songs[option.videoId]) { // do not choose it again, but keep its parts
+      songs[option.videoId] = { ...songs[option.videoId], skipped: error.message };
       await save();
-      const other = option.preview || current ? null : closestPart(listOptions(ready()), option.part.energy);
-      if (other) return playOption(other); // ends, because every song that cannot be played is taken out
+      const options = listOptions(ready());
+      const other = option.preview || current ? null
+        : retrying ? options.find((o) => sameOption(o, before)) // back to what was playing
+          : closestPart(options, option.part.energy);
+      if (other) return playOption(other); // ends, because every song that cannot be played is left out
     }
     render();
   }
@@ -379,14 +393,14 @@ async function analyze(ids) {
   let message = 'All songs are done. Open a manga page and press Start reading.';
   for (const [i, id] of ids.entries()) {
     if (!analyzing) { message = 'Stopped. Finished songs are saved.'; break; }
-    const update = (values) => { songs[id] = { ...songs[id], videoId: id, error: undefined, progress: undefined, ...values }; render(); };
+    const update = (values) => { songs[id] = { ...songs[id], videoId: id, error: undefined, skipped: undefined, progress: undefined, ...values }; render(); };
     update({ progress: 'Reading its length…' });
     say(`Analyzing. ${ids.length - i} left.`);
     let details;
     try {
       details = await player.inspect(id);
     } catch (error) {
-      update(player.unplayable && !songs[id].parts ? { skipped: error.message } : { error: error.message });
+      update(player.unplayable ? { skipped: error.message } : { error: error.message });
       await save();
       continue;
     }
@@ -410,13 +424,14 @@ async function analyze(ids) {
     if (limited) break;
   }
   analyzing = false;
-  const failed = ids.filter((id) => songs[id]?.error).length;
+  const failed = ids.filter((id) => songs[id]?.error || songs[id]?.skipped).length;
   say(failed && message.startsWith('All') ? `Finished, but ${failed} failed. The reason is in the list.` : message);
   render();
 }
 
 $('export').onclick = () => {
-  const blob = new Blob([JSON.stringify(ready(), null, 2)], { type: 'application/json' });
+  const analyzed = queue.map((id) => songs[id]).filter((song) => song?.parts); // skipped songs too
+  const blob = new Blob([JSON.stringify(analyzed, null, 2)], { type: 'application/json' });
   const link = Object.assign(document.createElement('a'), { href: URL.createObjectURL(blob), download: 'manga-music-songs.json' });
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href), 1000);

@@ -132,6 +132,9 @@ export const OLD_AFTER_DAYS = 30;
 /** Old analyses are only marked, never redone alone, because that uses up Gemini's limits. No date: not old. */
 export const isOld = (song, now) => !!song.parts && now - song.analyzedAt > OLD_AFTER_DAYS * 86_400_000;
 
+/** A song that YouTube refused keeps its parts, but is not chosen until it has played again. */
+export const isPlayable = (song) => !!song?.parts && !song.skipped;
+
 /** What is saved: analyzed songs, and how many of them are not in the list. */
 export function countSaved(songs, queue) {
   const analyzed = Object.keys(songs).filter((id) => songs[id].parts);

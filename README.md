@@ -54,7 +54,7 @@ The panel also shows what the player is doing: fading, waiting for an ad or load
 ## Good to know
 
 - **The video stays visible.** YouTube only allows its player to be embedded when it's visible and not covered, so the player sits at the top of the panel.
-- **Some songs are skipped.** Private, removed or non-embeddable videos can't be played.
+- **Some songs are skipped.** Private, removed or non-embeddable videos can't be played. The parts you saved for them are kept, and **Try again** under the song checks whether it works again.
 - **Gemini's free tier has limits.** It allows 8 hours of YouTube video per day, public videos only, and each model has its own request limits. When one is used up, the next model is tried.
 - **Works on reader sites that show pages as images.** I haven't tested every site, so please [open an issue](../../issues) if yours doesn't work.
 - **Frames aren't supported yet.** Some sites show the reader inside a frame from another site. The panel tells you when that seems to be the case. If you can open the reader in its own tab, it may work there.

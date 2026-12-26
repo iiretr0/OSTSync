@@ -3,7 +3,7 @@ import test from 'node:test';
 import { imageSites, siteName, sitePattern } from '../extension/lib/access.js';
 import { afterEnd, closestPart, cooldownLeft, listOptions, pagesToRead, playableChoice, shouldSwitch } from '../extension/lib/director.js';
 import { readPages } from '../extension/lib/gemini.js';
-import { checkEdits, countSaved, importSongs, isOld, parsePlaylistId, sizeText, timeText } from '../extension/lib/parts.js';
+import { checkEdits, countSaved, importSongs, isOld, isPlayable, parsePlaylistId, sizeText, timeText } from '../extension/lib/parts.js';
 
 const part = (start, energy, canLoop = true) => ({ start, end: start + 30, feeling: 'calm', energy, canLoop });
 const songs = [
@@ -83,6 +83,17 @@ test('asks only for the sites it needs', () => {
   assert.deepEqual(imageSites(pages), ['https://img.example/*', 'http://old.example/*']);
   assert.deepEqual(imageSites([]), []);
   assert.equal(siteName('https://img.example/*'), 'img.example');
+});
+
+test('a skipped song keeps its parts, but is not chosen', () => {
+  const skipped = { ...songs[0], edited: true, skipped: 'it is private or was removed' };
+  assert.deepEqual([songs[0], skipped, { ...skipped, skipped: undefined }, { error: 'x' }, undefined].map(isPlayable), [true, false, true, false, false]);
+  assert.deepEqual(listOptions([skipped, songs[1]].filter(isPlayable)).map((o) => o.videoId), ['bbbbbbbbbbb']);
+  assert.deepEqual(countSaved({ a: skipped }, ['a']), { analyzed: 1, unlisted: 0 });
+  const [imported] = importSongs(JSON.stringify([skipped]));
+  assert.deepEqual(imported.parts, songs[0].parts);
+  assert.equal(imported.edited, true);
+  assert.equal(imported.skipped, undefined); // the other browser finds out by itself
 });
 
 test('counts what is saved', () => {
