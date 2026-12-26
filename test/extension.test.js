@@ -79,7 +79,7 @@ test('explains a wrong key, also when Gemini puts the error in a list', async ()
 test('asks only for the sites it needs', () => {
   assert.equal(sitePattern('https://manga.example:8080/one/2?page=3'), 'https://manga.example/*');
   for (const other of ['chrome://extensions', 'blob:https://manga.example/1', 'file:///page.jpg', '', undefined]) assert.equal(sitePattern(other), null);
-  const pages = ['https://img.example/1.jpg', 'https://img.example/2.jpg', 'blob:https://manga.example/3', 'http://old.example/4.jpg'].map((url) => ({ url }));
+  const pages = ['https://img.example/1.jpg', 'https://img.example/2.jpg', 'blob:https://manga.example/3', 'http://old.example/4.jpg'].map((url) => ({ urls: [url] }));
   assert.deepEqual(imageSites(pages), ['https://img.example/*', 'http://old.example/*']);
   assert.deepEqual(imageSites([]), []);
   assert.equal(siteName('https://img.example/*'), 'img.example');

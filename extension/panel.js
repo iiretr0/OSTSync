@@ -1,6 +1,7 @@
 import { ALL_SITES, imageSites, siteName, sitePattern } from './lib/access.js';
 import { afterEnd, listOptions, pagesToRead, sameOption, shouldSwitch } from './lib/director.js';
 import { analyzeWithGemini, readPages } from './lib/gemini.js';
+import { LAYOUTS, findPages } from './lib/layout.js';
 import { OLD_AFTER_DAYS, countSaved, importSongs, isOld, parsePlaylistId, parseVideoId, sizeText, validateParts } from './lib/parts.js';
 import { Player } from './player.js';
 
@@ -20,6 +21,7 @@ let analyzing = false;
 let reading = null; // { tabId, windowId, origin, page, applied, cache, failed, busy, mood }
 let current = null; // the option chosen last
 let since = 0;
+let layout = 'auto'; // one of LAYOUTS
 let noticeSeen = false; // whether the reader has seen what is sent to Google
 let afterNotice = null; // what to do once they have
 const opened = new Map(); // video ID -> whether the reader opened or closed its parts
@@ -323,7 +325,7 @@ async function stopReading(message) {
   reading = null;
   current = null;
   $('ahead').textContent = '';
-  $('blocked').hidden = true;
+  $('blocked').hidden = $('frame').hidden = true;
   render();
   say(message);
   chrome.scripting.executeScript({ target: { tabId }, func: () => window.mangaMusicStop?.() }).catch(() => {});
@@ -383,24 +385,55 @@ chrome.tabs.onUpdated.addListener((tabId, change) => { // next chapter
 chrome.tabs.onRemoved.addListener((tabId) => { if (tabId === reading?.tabId) stopReading('The manga tab was closed.'); });
 chrome.runtime.onMessage.addListener((message, sender) => {
   if (message.type === 'icon' && !sender.tab && message.tabId === reading?.tabId) resume(reading);
-  if (message.type !== 'page' || !reading || sender.tab?.id !== reading.tabId) return;
-  if (message.page.key !== reading.page?.key) reading.applied = false;
-  reading.page = message.page;
+  if (message.type !== 'view' || !reading || sender.tab?.id !== reading.tabId) return;
+  reading.view = message.view;
   reading.origin = new URL(sender.url).origin;
-  applyPage(reading);
-  readAhead(reading);
+  updatePage(reading, message.again);
 });
 
-/** Cuts an area out of an image and shrinks it. Returns a base64 JPEG. */
-async function toJpeg(bitmap, x, y, width, height) {
+/** Finds the pages in the latest view. Asks Gemini only when they changed, or when `again` says to retry. */
+function updatePage(session, again) {
+  const { view } = session;
+  const page = findPages(view, layout);
+  const framed = view.frame && view.frame.area > (page ? page.width * page.height : 0);
+  $('frame').hidden = !framed;
+  if (framed) {
+    $('frame').textContent = `The pages here seem to be inside a frame${view.frame.host ? ` from another site, ${view.frame.host}` : ''}. The extension cannot read inside frames yet. If the site lets you open the reader in its own tab, start reading there.`;
+  }
+  if (!page) { // for example the comments below a chapter: the music goes on
+    if (!session.page) say('No manga page found yet. Open a chapter, or scroll to a page.');
+    return;
+  }
+  const pages = [page, ...page.ahead].map(({ key }) => key).join('\n');
+  const changed = pages !== session.pages;
+  if (page.key !== session.page?.key) session.applied = false;
+  session.page = page;
+  session.pages = pages;
+  if (!changed && !again) return;
+  applyPage(session);
+  readAhead(session);
+}
+
+$('layout').onchange = () => {
+  layout = $('layout').value;
+  chrome.storage.local.set({ layout });
+  if (reading?.view) updatePage(reading);
+};
+
+/** Draws a picture of the given size, shrunk. `draw` works in the original size. Returns a base64 JPEG. */
+async function toJpeg(width, height, draw) {
   const shrink = Math.min(1, 768 / Math.max(width, height));
   const canvas = new OffscreenCanvas(Math.max(1, Math.round(width * shrink)), Math.max(1, Math.round(height * shrink)));
-  canvas.getContext('2d').drawImage(bitmap, x, y, width, height, 0, 0, canvas.width, canvas.height);
+  const context = canvas.getContext('2d');
+  context.scale(canvas.width / width, canvas.height / height);
+  draw(context);
   const bytes = new Uint8Array(await (await canvas.convertToBlob({ type: 'image/jpeg', quality: 0.8 })).arrayBuffer());
   let binary = '';
   for (let i = 0; i < bytes.length; i += 8192) binary += String.fromCharCode(...bytes.subarray(i, i + 8192));
   return btoa(binary);
 }
+
+const cut = (bitmap, x, y, width, height) => toJpeg(width, height, (context) => context.drawImage(bitmap, x, y, width, height, 0, 0, width, height));
 
 async function capture({ windowId, tabId }, page) {
   if (!(await chrome.tabs.get(tabId)).active) return null; // never photograph another tab
@@ -411,14 +444,14 @@ async function capture({ windowId, tabId }, page) {
   if (!(await chrome.tabs.get(tabId)).active) return null;
   const bitmap = await createImageBitmap(await (await fetch(url)).blob());
   const scale = bitmap.width / page.viewWidth;
-  const image = await toJpeg(bitmap, page.x * scale, page.y * scale, page.width * scale, page.height * scale);
+  const image = await cut(bitmap, page.x * scale, page.y * scale, page.width * scale, page.height * scale);
   bitmap.close();
   return image;
 }
 
 /** Image servers often expect the address of the page showing the image, as the tab itself sends. */
-async function sendReferer(session, pages) {
-  const hosts = pages.filter((page) => /^https?:/.test(page.url)).map((page) => new URL(page.url).hostname);
+async function sendReferer(session, urls) {
+  const hosts = urls.filter((url) => /^https?:/.test(url)).map((url) => new URL(url).hostname);
   if (session.refererFor === session.origin && hosts.every((host) => session.hosts.has(host))) return;
   for (const host of hosts) session.hosts.add(host);
   if (!session.hosts.size) return;
@@ -449,27 +482,43 @@ async function download(session, url) {
   return (await fetch(copy)).blob();
 }
 
-/** Cuts an upcoming page out of its image. */
-function cutPage(bitmap, page) {
+/** Makes the picture of an upcoming page from its images: side by side, stacked, or cut from one. */
+function drawPage(bitmaps, page) {
+  if (bitmaps.length > 1) {
+    const side = page.across ? 'height' : 'width'; // all images get the same height, or the same width
+    const size = Math.max(...bitmaps.map((bitmap) => bitmap[side]));
+    const boxes = bitmaps.map((bitmap) => ({ width: bitmap.width * (size / bitmap[side]), height: bitmap.height * (size / bitmap[side]) }));
+    const length = (key) => boxes.reduce((total, box) => total + box[key], 0);
+    return toJpeg(page.across ? length('width') : size, page.across ? size : length('height'), (context) => {
+      let at = 0;
+      bitmaps.forEach((bitmap, i) => {
+        const { width, height } = boxes[i];
+        context.drawImage(bitmap, page.across ? at : 0, page.across ? 0 : at, width, height);
+        at += page.across ? width : height;
+      });
+    });
+  }
+  const [bitmap] = bitmaps;
   const screen = page.viewHeight * (bitmap.width / page.cssWidth);
-  if (bitmap.height <= screen * 1.5) return toJpeg(bitmap, 0, 0, bitmap.width, bitmap.height);
+  if (bitmap.height <= screen * 1.5) return cut(bitmap, 0, 0, bitmap.width, bitmap.height);
   const top = Math.min(page.slice * screen, bitmap.height - 1); // long strip: one screen of it
-  return toJpeg(bitmap, 0, top, bitmap.width, Math.min(screen, bitmap.height - top));
+  return cut(bitmap, 0, top, bitmap.width, Math.min(screen, bitmap.height - top));
 }
 
-/** Starts loading upcoming pages, all at once. Screens of one long strip share a single download. */
+/** Starts loading upcoming pages, all at once. Pages from the same image share a single download. */
 async function loadAhead(session, pages) {
   const { loading } = session;
   for (const key of loading.keys()) if (!pages.some((page) => page.key === key)) loading.delete(key); // skipped by the reader
-  await sendReferer(session, pages);
-  const images = new Map(); // address -> the pages in it
-  for (const page of pages) if (!loading.has(page.key)) images.set(page.url, [...(images.get(page.url) ?? []), page]);
-  for (const [url, inside] of images) {
-    const bitmap = download(session, url).then((blob) => createImageBitmap(blob));
-    const cuts = inside.map((page) => bitmap.then((loaded) => cutPage(loaded, page)));
-    inside.forEach((page, i) => loading.set(page.key, cuts[i].catch(() => null)));
-    Promise.allSettled(cuts).then(() => bitmap.then((loaded) => loaded.close(), () => {})); // decoded images are large
-  }
+  const missing = pages.filter((page) => !loading.has(page.key));
+  await sendReferer(session, missing.flatMap(({ urls }) => urls));
+  const bitmaps = new Map(); // address -> its decoded image
+  const load = (url) => {
+    if (!bitmaps.has(url)) bitmaps.set(url, download(session, url).then((blob) => createImageBitmap(blob)));
+    return bitmaps.get(url);
+  };
+  const drawn = missing.map((page) => Promise.all(page.urls.map(load)).then((loaded) => drawPage(loaded, page)).catch(() => null));
+  missing.forEach((page, i) => loading.set(page.key, drawn[i]));
+  Promise.all(drawn).then(() => bitmaps.forEach((bitmap) => bitmap.then((loaded) => loaded.close(), () => {}))); // decoded images are large
 }
 
 function showAhead(session) {
@@ -555,7 +604,9 @@ $('keyForm').onsubmit = async (event) => {
 };
 
 await chrome.storage.local.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' }); // keep the key away from web pages
-({ apiKey = '', queue = [], songs = {}, noticeSeen = false } = await chrome.storage.local.get(['apiKey', 'queue', 'songs', 'noticeSeen']));
+({ apiKey = '', queue = [], songs = {}, noticeSeen = false, layout = 'auto' } = await chrome.storage.local.get(['apiKey', 'queue', 'songs', 'noticeSeen', 'layout']));
+if (!LAYOUTS.includes(layout)) layout = 'auto';
+$('layout').value = layout;
 const { volume = 70 } = await chrome.storage.local.get('volume');
 $('volume').value = player.volume = player.level = volume;
 showVolume();

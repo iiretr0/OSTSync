@@ -71,6 +71,7 @@ button:disabled { cursor: default; }
 #status { overflow-wrap: anywhere; }
 #now[hidden] + #status { font-size: 22px; font-weight: 750; line-height: 1.18; letter-spacing: -.02em; text-wrap: balance; }
 
+#frame { margin-top: 10px; font-size: 13px; overflow-wrap: anywhere; }
 #blocked { margin-top: 10px; font-size: 13px; overflow-wrap: anywhere; }
 #blocked button { margin-top: 6px; padding: 5px 12px; border-radius: 7px; background: #12183a26; font-weight: 650; }
 #blocked button:hover { background: #12183a40; }
@@ -81,6 +82,9 @@ button:disabled { cursor: default; }
 #read:disabled { background: #12183a26; color: #12183ab3; }
 .volume { flex: 1 1 45%; min-width: 0; display: flex; align-items: center; gap: 8px; }
 .volume svg { flex: none; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.layout { display: flex; align-items: center; gap: 10px; margin-top: 12px; font-size: 13px; font-weight: 600; }
+.layout select { flex: 1; min-width: 0; padding: 5px 8px; border: 0; border-radius: 7px; background: #12183a26; color: inherit; font: inherit; cursor: pointer; }
+.layout option { background: var(--raised); color: var(--paper); }
 #volume { flex: 1; min-width: 0; height: 24px; margin: 0; appearance: none; background: none; cursor: pointer; }
 #volume::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: linear-gradient(to right, var(--ink) var(--level, 70%), #12183a40 var(--level, 70%)); }
 #volume::-webkit-slider-thumb { appearance: none; width: 16px; height: 16px; margin-top: -6px; border-radius: 50%; background: var(--ink); }

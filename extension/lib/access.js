@@ -10,7 +10,7 @@ export function sitePattern(address) {
 }
 
 /** The sites these pages' images come from. Images made inside the page have none. */
-export const imageSites = (pages) => [...new Set(pages.map(({ url }) => sitePattern(url)).filter(Boolean))];
+export const imageSites = (pages) => [...new Set(pages.flatMap(({ urls }) => urls).map(sitePattern).filter(Boolean))];
 
 /** "https://manga.example/*" -> "manga.example" */
 export const siteName = (pattern) => pattern.replace(/^\w+:\/\//, '').replace(/\/\*$/, '');

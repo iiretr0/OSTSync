@@ -1,72 +1,76 @@
-// Runs in the manga tab. Reports the page in view after the reader stops moving.
+// Runs in the manga tab. After the reader stops moving, reports which images are where. lib/layout.js finds the pages.
 (() => {
   window.mangaMusicStop?.();
   const SETTLE_MS = 600;
-  const MIN_SIZE = 200;
-  const AHEAD = 3;
+  const MAX_ITEMS = 600;
   const LAZY = ['data-src', 'data-lazy-src', 'data-original', 'data-url']; // where sites keep images not loaded yet
   let timer = null;
   let lastReport = null;
   let turns = 0; // canvas readers can change page without changing any address
 
+  const isLoaded = (img) => img.complete && img.naturalWidth >= 300 && img.naturalHeight >= 100;
+
+  /** Images made inside the page can have addresses of several megabytes. */
+  const shorten = (url) => (url.startsWith('data:') && url.length > 300 ? `data:${url.length},${url.slice(-200)}` : url);
+
   /** The image's address, or null when it is not a page (icon, placeholder...). */
   function address(img) {
-    if (img.complete && img.naturalWidth >= 300 && img.naturalHeight >= 300) return img.currentSrc || img.src;
+    if (isLoaded(img)) return shorten(img.currentSrc || img.src);
     const lazy = LAZY.map((name) => img.getAttribute(name)).find(Boolean) ?? (img.complete ? null : img.src);
     try { return lazy && /^https?:/.test(new URL(lazy, location.href)) ? new URL(lazy, location.href).href : null; } catch { return null; }
   }
 
-  function pagesAhead(el, rect, slice) {
-    const ahead = [];
-    const add = (img, url, box) => {
-      const slices = box.height > innerHeight * 1.5 ? Math.ceil(box.height / innerHeight) : 1;
-      for (let i = img === el ? slice + 1 : 0; i < slices && ahead.length < AHEAD; i++) {
-        ahead.push({ key: `${url}#${i}`, url, slice: i, cssWidth: box.width, viewHeight: innerHeight });
-      }
-    };
-    if (el.tagName !== 'IMG') return ahead;
-    add(el, el.currentSrc || el.src, rect);
-    for (const img of document.images) {
-      if (ahead.length >= AHEAD) break;
-      if (!(el.compareDocumentPosition(img) & Node.DOCUMENT_POSITION_FOLLOWING)) continue;
-      const box = img.getBoundingClientRect();
-      if (box.width && box.width < rect.width / 2) continue; // covers, ads, avatars
-      const url = address(img);
-      const loaded = img.naturalWidth >= 300 && box.width;
-      if (url) add(img, url, loaded ? box : { width: rect.width, height: 0 });
-    }
-    return ahead;
+  /** Where it is on screen. Null when it is hidden: some readers keep all pages in one place and show one. */
+  function boxOf(el) {
+    const { left, top, width, height } = el.getBoundingClientRect();
+    return width && height && el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) ? { left, top, width, height } : null;
   }
 
-  function pageInView() {
-    let best = null;
-    for (const el of document.querySelectorAll('img, canvas')) {
-      const r = el.getBoundingClientRect();
-      const x = Math.max(0, r.left);
-      const y = Math.max(0, r.top);
-      const width = Math.min(innerWidth, r.right) - x;
-      const height = Math.min(innerHeight, r.bottom) - y;
-      if (width < MIN_SIZE || height < MIN_SIZE) continue;
-      if (el.tagName === 'IMG' && !(el.complete && el.naturalWidth)) continue;
-      if (!best || width * height > best.width * best.height) best = { el, r, x, y, width, height };
+  function visibleArea({ left, top, width, height }) {
+    return Math.max(0, Math.min(innerWidth, left + width) - Math.max(0, left)) * Math.max(0, Math.min(innerHeight, top + height) - Math.max(0, top));
+  }
+
+  /** A frame that fills most of the window probably holds the reader. Its pages cannot be seen from here. */
+  function largeFrame() {
+    for (const frame of document.querySelectorAll('iframe')) {
+      const box = boxOf(frame);
+      const size = box ? visibleArea(box) : 0;
+      if (size < innerWidth * innerHeight * 0.4) continue;
+      let host = '';
+      try { host = new URL(frame.src, location.href).hostname; } catch { /* no address */ }
+      return { area: size, host: host === location.hostname ? '' : host };
     }
-    if (!best) return null;
-    const { el, r, x, y, width, height } = best;
-    // Long strips (webtoons) are read one screen at a time.
-    const slice = r.height > innerHeight * 1.5 ? Math.floor((innerHeight / 2 - r.top) / innerHeight) : 0;
-    const name = el.tagName === 'CANVAS' ? `canvas ${location.href} ${turns}` : el.currentSrc || el.src;
-    return { key: `${name}#${slice}`, x, y, width, height, viewWidth: innerWidth, ahead: pagesAhead(el, r, slice) };
+    return null;
+  }
+
+  function look() {
+    const items = [];
+    let canvases = 0;
+    for (const el of document.querySelectorAll('img, canvas')) {
+      if (items.length === MAX_ITEMS) break;
+      if (el.tagName === 'CANVAS') {
+        const box = boxOf(el);
+        const url = `canvas ${canvases++} ${location.href} ${turns}`;
+        if (box) items.push({ url, box, ratio: box.width / box.height, canvas: true });
+        continue;
+      }
+      const url = address(el);
+      if (!url) continue;
+      const loaded = isLoaded(el);
+      items.push({ url, box: loaded ? boxOf(el) : null, ratio: loaded ? el.naturalWidth / el.naturalHeight : 0, canvas: false });
+    }
+    return { viewWidth: innerWidth, viewHeight: innerHeight, items, frame: largeFrame() };
   }
 
   function check() {
     timer = null;
     if (document.visibilityState !== 'visible') return;
-    const page = pageInView();
-    if (!page) return;
-    const report = [page, ...page.ahead].map((p) => p.key).join('\n');
+    const view = look();
+    const report = JSON.stringify(view);
     if (report === lastReport) return;
+    const again = lastReport === null; // first report, or shown again: worth another try
     lastReport = report;
-    chrome.runtime.sendMessage({ type: 'page', page }).catch(() => {}); // the panel may be closed
+    chrome.runtime.sendMessage({ type: 'view', view, again }).catch(() => {}); // the panel may be closed
   }
   const moved = () => { clearTimeout(timer); timer = setTimeout(check, SETTLE_MS); };
   const turned = () => { turns++; moved(); };
@@ -84,7 +88,7 @@
   const copyImage = (message, sender, reply) => {
     if (message.type !== 'copy-image') return;
     try {
-      const img = [...document.images].find((i) => (i.currentSrc || i.src) === message.url);
+      const img = [...document.images].find((i) => shorten(i.currentSrc || i.src) === message.url);
       const canvas = document.createElement('canvas');
       canvas.width = img.naturalWidth;
       canvas.height = img.naturalHeight;

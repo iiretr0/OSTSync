@@ -14,6 +14,7 @@
     </div>
     <p id="status" role="status">Loading the YouTube player…</p>
     <p id="ahead"></p>
+    <p id="frame" hidden></p>
     <div id="blocked" hidden>
       <p id="blockedText"></p>
       <button id="allowImages">Allow</button>
@@ -25,6 +26,14 @@
         <input id="volume" type="range" min="0" max="100" value="70" aria-label="Volume">
       </label>
     </div>
+    <label class="layout">Layout
+      <select id="layout">
+        <option value="auto">Automatic</option>
+        <option value="rtl">Right to left (manga)</option>
+        <option value="ltr">Left to right (comics)</option>
+        <option value="vertical">Vertical strip (webtoons)</option>
+      </select>
+    </label>
   </section>
   <section class="library">
     <header>
