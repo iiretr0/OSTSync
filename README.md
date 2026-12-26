@@ -17,7 +17,7 @@
 ## How it works
 
 1. **Add a playlist.** Paste a public YouTube playlist or video link.
-2. **Analyze once.** Gemini listens to each song and splits it into parts, with a feeling, an energy from 1 to 10, and whether it can loop. The result is saved, so each song is analyzed only once.
+2. **Analyze once.** Gemini listens to each song and splits it into parts, with a feeling, an energy from 1 to 10, and whether it can loop. The result is saved, so a song is only analyzed again if you ask for it.
 3. **Read.** Open a manga page and press **Start reading**. Gemini looks at the page, picks the best part, and the extension fades to it.
 
 You can play any part by hand, and fix mistakes by exporting, editing and importing the song parts as JSON.
@@ -34,7 +34,7 @@ You need Chrome 116 or newer, and a free [Gemini API key](https://aistudio.googl
 ## Use
 
 1. Paste a playlist link, press **Add**, then **Analyze songs**.
-2. Open a manga page and press **Start reading**. Chrome asks for access to websites the first time.
+2. Open a manga page, click the extension's icon there, and press **Start reading**. Chrome asks for access to that site the first time.
 3. Keep the side panel open: closing it stops the music.
 
 ## Good to know
@@ -48,8 +48,20 @@ You need Chrome 116 or newer, and a free [Gemini API key](https://aistudio.googl
 
 - Your Gemini key and your song parts stay in your browser's extension storage (not encrypted), and the key is sent only to Google.
 - While you read, pictures of the manga page in view and the next 3 are sent to Gemini. On the free tier, Google may use them to improve its products.
-- The extension asks for access to all websites only when you press **Start reading**, so it can see the manga page and follow you across chapters.
+- To analyze a song, its YouTube link is sent to Gemini. The player is YouTube's own, so YouTube sees what you play.
+- The panel shows all this before anything is sent for the first time.
+- Under **Saved data** you can delete the saved song parts. Page pictures are never saved, and the answers about them are forgotten when you stop reading.
 - No analytics, no server of ours: everything runs in your browser.
+
+## Permissions
+
+When you install it, Chrome only mentions www.youtube.com, which the player needs. The rest is asked for when it's needed, and you can take it back under **Site access**:
+
+- **The manga site you're on**, when you press **Start reading**, to see which page is in view and follow you across chapters.
+- **The site its images come from**, if that's a different one. This is only for reading ahead. Without it, pages are read one at a time.
+- **All sites**, only if you choose **Allow all sites**. It saves you the questions, and the click on the icon.
+
+Clicking the extension's icon gives it access to that one tab, until you go to another site. Chrome needs that click before the extension can take a picture of the page.
 
 ## FAQ
 
