@@ -44,6 +44,12 @@ test('a frame as tall as the whole chapter scrolls with the page', () => {
   assert.equal(findPages(strip.views[1].view).key, 's#1'); // cut by the window's height, not the frame's
 });
 
+test('a slider in a frame is measured in the window too', () => {
+  const items = [img('a', -600, 0), img('b', 0, 0)].map((item) => ({ ...item, clip: { left: 0, top: 0, width: 600, height: 850 } }));
+  const { views } = join({ 0: report('top', [], [frame('in', 200, 50, 600, 850)]), 7: report('in', items, [], 600, 850) });
+  assert.deepEqual([findPages(views[1].view).key, ...rect(findPages(views[1].view))], ['b#0', 200, 50, 600, 850]);
+});
+
 test('facing pages in a frame further down the window', () => {
   const { views } = join({ 0: report('top', [], [frame('in', 0, 200, 1000, 700)]), 7: report('in', [img('a', 500, 0, 500, 700), img('b', 0, 0, 500, 700)], [], 1000, 700) });
   assert.deepEqual([findPages(views[1].view).key, findPages(views[1].view).direction], ['a b', 'rtl']);
@@ -91,6 +97,8 @@ test('clicks beside a frame count as turning a drawn page inside it', () => {
   const url = (turns) => join({ 0: report('top', [], [frame('in', 0, 0, 1000, 900, { turns })]), 7: report('in', [canvas, img('a', 0, 0)]) }).views[1].view.items.map((item) => item.url);
   assert.notEqual(url(1)[0], url(2)[0]);
   assert.equal(url(1)[1], 'a');
+  canvas.known = true; // compared by what is drawn
+  assert.equal(url(1)[0], url(2)[0]);
 });
 
 test('stays with the document that has the manga', () => {

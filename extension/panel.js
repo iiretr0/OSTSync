@@ -561,7 +561,7 @@ const allow = (sites) => chrome.permissions.request({ origins: sites }); // only
 
 /** A reading session. `values` say which tab, or bring back what an earlier session knew. */
 const newSession = (values) => ({
-  reports: new Map(), source: null, page: null, applied: false, failed: new Set(), loading: new Map(), hosts: new Set(), busy: false, mood: '', requests: 0, reused: 0, model: '', problem: '',
+  reports: new Map(), source: null, page: null, inView: false, applied: false, failed: new Set(), loading: new Map(), hosts: new Set(), busy: false, mood: '', requests: 0, reused: 0, model: '', problem: '',
   ...values, cache: new Map(values.cache),
 });
 
@@ -610,12 +610,13 @@ async function closeWindow() {
   window.close();
 }
 
-/** Watches the page now in the tab. Chrome refuses when it is on a site without access. */
-async function follow(session) {
+/** Watches the page now in the tab. Chrome refuses when it is on a site without access. `early`: it is still loading. */
+async function follow(session, early = false) {
   try {
     await inject(session.tabId);
     session.lost = false;
   } catch {
+    if (early) return; // tried again when it is complete
     session.lost = true;
     if (session === reading) say(`Paused: no access to this page. To read here, click this extension’s icon in Chrome’s toolbar.`);
   }
@@ -658,7 +659,8 @@ chrome.permissions.onAdded.addListener(() => { showAccess(); if (reading) resume
 chrome.permissions.onRemoved.addListener(showAccess);
 
 chrome.tabs.onUpdated.addListener((tabId, change) => { // next chapter
-  if (tabId === reading?.tabId && change.status === 'complete') follow(reading);
+  // Its pages are often there long before the last ad, which is when a tab is complete.
+  if (tabId === reading?.tabId && ['loading', 'complete'].includes(change.status)) follow(reading, change.status === 'loading');
 });
 chrome.tabs.onRemoved.addListener((tabId) => { if (tabId === reading?.tabId) stopReading('The manga tab was closed.'); });
 chrome.runtime.onMessage.addListener((message, sender) => {
@@ -700,17 +702,20 @@ function updatePage(session, again) {
   if (isNew && waiting > area) return; // the reader may be in there: it reports soon
   session.framed = isNew && !!closed && closed.area > area;
   if (session.framed) {
+    session.inView = false;
     showFrame(session, closed);
     return say('No manga page can be read here.'); // an image beside the frame is a logo or an ad: do not send it
   }
   $('frame').hidden = true;
   if (!page) { // for example the comments below a chapter: the music goes on
+    session.inView = false;
     if (!session.page) say('No manga page found yet. Open a chapter, or scroll to a page.');
     return;
   }
   session.source = frameId;
   session.origin = origin;
-  const retry = session.again;
+  const retry = session.again || !session.inView;
+  session.inView = true;
   session.again = false;
   const keys = [page, ...page.ahead].map(({ key }) => key).join('\n');
   const changed = keys !== session.pages;
@@ -759,6 +764,24 @@ async function capture({ windowId, tabId }, page) {
   const image = await cut(bitmap, page.x * scale, page.y * scale, page.width * scale, page.height * scale);
   bitmap.close();
   return image;
+}
+
+/** Asks the tab what it shows now, because the reader may have turned the page since the last report. */
+async function lookAgain(session) {
+  await Promise.all([...new Set([0, session.source ?? 0])].map(async (frameId) => {
+    const answer = chrome.tabs.sendMessage(session.tabId, { type: 'look' }, { frameId }).catch(() => null); // the frame may be gone
+    const view = await Promise.race([answer, wait(1000)]);
+    const report = session.reports.get(frameId);
+    if (view && report) session.reports.set(frameId, { ...report, view });
+  }));
+  if (session === reading) updatePage(session);
+}
+
+/** A picture of the page in view, or null in a hidden tab. `turned` says that it may show another page. */
+async function photograph(session, page) {
+  const image = await capture(session, page);
+  if (image) await lookAgain(session);
+  return { image, turned: !!image && !(session.inView && session.page.key === page.key) };
 }
 
 /** Image servers often expect the address of the page showing the image, as the tab itself sends. */
@@ -884,14 +907,22 @@ async function readAhead(session) {
       playWithoutGemini(session.energy);
       break;
     }
+    if (!cache.has(session.page.key)) await lookAgain(session);
+    if (session !== reading) break;
     const { page } = session; // the reader may have moved while waiting
-    const wanted = pagesToRead(page, cache, failed);
+    // A page that was scrolled away cannot be photographed. It is reported when it is back.
+    const wanted = pagesToRead(page, cache, failed).filter((target) => target !== page || session.inView);
     if (!wanted.length) break;
     try {
       const options = listOptions(ready());
       if (!options.length) { stopReading('No playable songs are left.'); break; }
       const ahead = wanted.filter((target) => target !== page);
-      const [image] = await Promise.all([wanted.includes(page) ? capture(session, page) : null, loadAhead(session, ahead)]);
+      const [{ image, turned }] = await Promise.all([wanted.includes(page) ? photograph(session, page) : {}, loadAhead(session, ahead)]);
+      if (session !== reading) break;
+      if (turned) { // this picture would give the page the mood of another one
+        session.nextRequest = Math.max(session.nextRequest ?? 0, Date.now() + 500);
+        continue;
+      }
       const loaded = image ? [{ key: page.key, image }] : [];
       // A slow upcoming page must not hold up the page in view. It goes along next time.
       const late = image ? wait(AHEAD_WAIT_MS) : new Promise(() => {});
@@ -929,7 +960,7 @@ async function readAhead(session) {
         }
       }
       if (!error.noAccess) session.nextRequest = Date.now() + (error.limited ? Math.min(error.retryAfter, 600) * 1000 : PAGE_GAP_MS);
-      if (session.page === page) break; // turning the page tries again
+      if (session.page.key === page.key) break; // turning the page tries again
     }
   }
   session.busy = false;
