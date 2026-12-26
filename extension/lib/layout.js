@@ -1,6 +1,7 @@
 // Works out what counts as a page, and which pages come next. No browser code here, so it is easy to test.
 //
-// watcher.js reports a view: { viewWidth, viewHeight, items }. The items are the images and canvases in
+// watcher.js reports a view: { viewWidth, viewHeight, items }. For a frame, frames.js adds clip, the part of the
+// window it shows in: { left, top, width, height }. The items are the images and canvases in
 // document order: { url, box: { left, top, width, height } or null when not shown, ratio: width / height, canvas }.
 //
 // A page is one image, two facing images, one screen of a long image, or a screenful of short stacked images.
@@ -11,12 +12,15 @@ const LONG = 1.5; // taller than this many screens: read one screen at a time
 
 const overlap = (startA, lengthA, startB, lengthB) => Math.min(startA + lengthA, startB + lengthB) - Math.max(startA, startB);
 
+const clipOf = ({ clip, viewWidth, viewHeight }) => clip ?? { left: 0, top: 0, width: viewWidth, height: viewHeight };
+
 /** The part of a box that is on screen, or null. */
-function onScreen(box, { viewWidth, viewHeight }) {
-  const x = Math.max(0, box.left);
-  const y = Math.max(0, box.top);
-  const width = Math.min(viewWidth, box.left + box.width) - x;
-  const height = Math.min(viewHeight, box.top + box.height) - y;
+function onScreen(box, view) {
+  const clip = clipOf(view);
+  const x = Math.max(clip.left, box.left);
+  const y = Math.max(clip.top, box.top);
+  const width = Math.min(clip.left + clip.width, box.left + box.width) - x;
+  const height = Math.min(clip.top + clip.height, box.top + box.height) - y;
   return width > 0 && height > 0 ? { x, y, width, height } : null;
 }
 
@@ -64,7 +68,7 @@ function rowDirection(items) {
 
 /** The two facing pages in view, if the reader shows two at a time. Returns the first one's position. */
 function findSpread(items, best, view) {
-  const shown = (item) => (item.box ? area(onScreen({ ...item.box, top: 0, height: 1 }, view)) / item.box.width : 0);
+  const shown = (item) => (item.box ? area(onScreen({ ...item.box, top: clipOf(view).top, height: 1 }, view)) / item.box.width : 0);
   const at = items.indexOf(best);
   const start = [at, at - 1].find((i) => {
     const [a, b] = [items[i], items[i + 1]];

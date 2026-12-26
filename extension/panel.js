@@ -1,5 +1,6 @@
 import { ALL_SITES, imageSites, siteName, sitePattern } from './lib/access.js';
 import { MIN_PLAY_SECONDS, MOODS, afterEnd, closestPart, cooldownLeft, listOptions, pagesToRead, playableChoice, sameOption } from './lib/director.js';
+import { chooseSource, joinFrames } from './lib/frames.js';
 import { MODELS, analyzeWithGemini, readPages } from './lib/gemini.js';
 import { LAYOUTS, findPages } from './lib/layout.js';
 import { OLD_AFTER_DAYS, checkEdits, countSaved, importSongs, isOld, parsePlaylistId, parseVideoId, sizeText, timeText, validateParts } from './lib/parts.js';
@@ -477,7 +478,19 @@ $('forgetPages').onclick = () => {
 // --- Reading ---
 
 const CLICK_ICON = 'Click this extension’s icon in Chrome’s toolbar while the manga tab is open';
-const inject = (tabId) => chrome.scripting.executeScript({ target: { tabId }, files: ['watcher.js'] });
+const inject = (tabId, frameId = 0) => chrome.scripting.executeScript({ target: { tabId, frameIds: [frameId] }, files: ['watcher.js'] });
+
+/** Starts watchers in the frames that have none. Chrome leaves out frames from sites without access. */
+async function injectFrames({ tabId, reports }) {
+  const frames = await chrome.scripting.executeScript({
+    target: { tabId, allFrames: true }, injectImmediately: true, // do not wait for ads that never finish loading
+    func: () => ({ watched: !!window.mangaMusicStop, large: innerWidth >= 200 && innerHeight >= 200 }),
+  }).catch(() => []);
+  for (const { frameId, result } of frames) {
+    // A watcher that has not reported to this panel was left by an earlier one.
+    if (frameId && result?.large && !(result.watched && reports.has(frameId))) inject(tabId, frameId).catch(() => {}); // the frame may be gone
+  }
+}
 const isAllowed = (site) => chrome.permissions.contains({ origins: [site] });
 const allow = (sites) => chrome.permissions.request({ origins: sites }); // only works right after a click
 
@@ -497,7 +510,7 @@ $('read').onclick = async () => {
   if (!site) return say('Open a manga page first. Chrome does not allow this one.');
   // Needed to follow the reader across chapters. Nothing slow may come before it, or the click no longer counts.
   if (!(await allow([site]))) return say(`Without access to ${siteName(site)}, the extension cannot see the manga page.`);
-  reading = { tabId: tab.id, windowId: tab.windowId, page: null, applied: false, cache: new Map(), failed: new Set(), loading: new Map(), hosts: new Set(), busy: false, mood: '', requests: 0, reused: 0, model: '', problem: '' };
+  reading = { tabId: tab.id, windowId: tab.windowId, reports: new Map(), source: null, page: null, applied: false, cache: new Map(), failed: new Set(), loading: new Map(), hosts: new Set(), busy: false, mood: '', requests: 0, reused: 0, model: '', problem: '' };
   render();
   say('Looking for a manga page…');
   try { await inject(tab.id); } catch { stopReading('Chrome does not allow this page. Open a manga page and try again.'); }
@@ -514,7 +527,7 @@ async function stopReading(message) {
   $('blocked').hidden = $('frame').hidden = true;
   render();
   say(message);
-  chrome.scripting.executeScript({ target: { tabId }, func: () => window.mangaMusicStop?.() }).catch(() => {});
+  chrome.scripting.executeScript({ target: { tabId, allFrames: true }, injectImmediately: true, func: () => window.mangaMusicStop?.() }).catch(() => {});
   await player.stop();
 }
 
@@ -532,7 +545,7 @@ async function follow(session) {
 /** Goes on after the reader has given access. */
 function resume(session) {
   session.failed.clear();
-  if (session.lost || !session.page) return follow(session);
+  if (session.lost || !session.page || !$('frame').hidden) return follow(session);
   showAhead(session);
   readAhead(session);
 }
@@ -572,38 +585,64 @@ chrome.tabs.onRemoved.addListener((tabId) => { if (tabId === reading?.tabId) sto
 chrome.runtime.onMessage.addListener((message, sender) => {
   if (message.type === 'icon' && !sender.tab && message.tabId === reading?.tabId) resume(reading);
   if (message.type !== 'view' || !reading || sender.tab?.id !== reading.tabId) return;
-  reading.view = message.view;
-  reading.origin = new URL(sender.url).origin;
-  updatePage(reading, message.again);
+  const { reports, source } = reading;
+  reports.set(sender.frameId, { view: message.view, origin: sender.origin ?? new URL(sender.url).origin });
+  if (message.view.frames.some(({ id }) => id === null)) injectFrames(reading);
+  updatePage(reading, message.again && [0, source].includes(sender.frameId));
 });
 
-/** Finds the pages in the latest view. Asks Gemini only when they changed, or when `again` says to retry. */
+/** Explains that the reader is in a frame, and offers to allow its site if that can help. */
+async function showFrame(session, { host, site }) {
+  const pattern = sitePattern(site);
+  const canAllow = !!pattern && !(await isAllowed(pattern));
+  if (session !== reading || !session.framed) return;
+  session.frameSite = pattern;
+  $('frame').hidden = false;
+  $('allowFrame').hidden = !canAllow;
+  const where = `The pages here seem to be inside a frame${host ? ` from another site, ${host}` : ''}.`;
+  $('frameText').textContent = canAllow ? `${where} To read them, allow that site.`
+    : `${where} The extension cannot read inside it. If the site lets you open the reader in its own tab, start reading there.`;
+}
+$('allowFrame').onclick = () => allow([reading.frameSite]); // permissions.onAdded does the rest
+
+/** Finds the pages in the latest reports. Asks Gemini only when they changed, or when `again` says to retry. */
 function updatePage(session, again) {
-  const { view } = session;
-  const page = findPages(view, layout);
-  if (again) session.found = false; // possibly a new address
-  // Once pages were found here, a large frame is only an ad.
-  const framed = view.frame && !session.found && view.frame.area > (page ? page.width * page.height : 0);
-  $('frame').hidden = !framed;
-  if (framed) {
-    $('frame').textContent = `The pages here seem to be inside a frame${view.frame.host ? ` from another site, ${view.frame.host}` : ''}. The extension cannot read inside frames yet. If the site lets you open the reader in its own tab, start reading there.`;
+  if (again) { session.source = null; session.again = true; } // possibly a new address
+  const { views, closed, waiting } = joinFrames(session.reports, session.source);
+  if (!views.length) return; // a frame was faster than the page around it
+  const pages = views.map(({ frameId, origin, view }) => {
+    const page = findPages(view, layout);
+    return { frameId, origin, page, area: page ? page.width * page.height : 0 };
+  });
+  const [{ view: { viewWidth, viewHeight } }] = views;
+  const { frameId, origin, page, area } = chooseSource(pages, session.source, viewWidth * viewHeight);
+  // While the document where pages were found is there, another large frame is only an ad.
+  const isNew = !views.some((view) => view.frameId === session.source);
+  if (isNew && waiting > area) return; // the reader may be in there: it reports soon
+  session.framed = isNew && !!closed && closed.area > area;
+  if (session.framed) {
+    showFrame(session, closed);
     return say('No manga page can be read here.'); // an image beside the frame is a logo or an ad: do not send it
   }
+  $('frame').hidden = true;
   if (!page) { // for example the comments below a chapter: the music goes on
     if (!session.page) say('No manga page found yet. Open a chapter, or scroll to a page.');
     return;
   }
-  session.found = true;
-  const pages = [page, ...page.ahead].map(({ key }) => key).join('\n');
-  const changed = pages !== session.pages;
+  session.source = frameId;
+  session.origin = origin;
+  const retry = session.again;
+  session.again = false;
+  const keys = [page, ...page.ahead].map(({ key }) => key).join('\n');
+  const changed = keys !== session.pages;
   if (page.key !== session.page?.key) {
     session.applied = session.changing = false;
     clearTimeout(session.timer);
     if (session.page && session.cache.has(page.key)) session.reused++;
   }
   session.page = page;
-  session.pages = pages;
-  if (!changed && !again) return;
+  session.pages = keys;
+  if (!changed && !retry) return;
   applyPage(session);
   readAhead(session);
 }
@@ -611,7 +650,7 @@ function updatePage(session, again) {
 $('layout').onchange = () => {
   layout = $('layout').value;
   chrome.storage.local.set({ layout });
-  if (reading?.view) updatePage(reading);
+  if (reading) updatePage(reading);
 };
 
 /** Draws a picture of the given size, shrunk. `draw` works in the original size. Returns a base64 JPEG. */
@@ -671,7 +710,7 @@ async function download(session, url) {
       if (response.ok) return await response.blob();
     } catch { /* try copying it from the page */ }
   }
-  const copy = await chrome.tabs.sendMessage(session.tabId, { type: 'copy-image', url });
+  const copy = await chrome.tabs.sendMessage(session.tabId, { type: 'copy-image', url }, { frameId: session.source ?? 0 });
   if (!copy) throw new Error('This page cannot be read in advance.');
   return (await fetch(copy)).blob();
 }
