@@ -42,7 +42,23 @@ You need Chrome 116 or newer, and a free [Gemini API key](https://aistudio.googl
 - **The video stays visible.** YouTube only allows its player to be embedded when it's visible and not covered, so the player sits at the top of the panel.
 - **Some songs are skipped.** Private, removed or non-embeddable videos can't be played.
 - **Gemini's free tier has limits.** It allows 8 hours of YouTube video per day, public videos only, and each model has its own request limits. When one is used up, the next model is tried.
-- **Works on reader sites that show pages as images.** Reading ahead works best on scrolling readers. Elsewhere, pages are read one at a time. Readers that show pages inside a frame from another site aren't supported yet. I haven't tested every site, so please [open an issue](../../issues) if yours doesn't work.
+- **Works on reader sites that show pages as images.** I haven't tested every site, so please [open an issue](../../issues) if yours doesn't work.
+- **Frames aren't supported yet.** Some sites show the reader inside a frame from another site. The panel tells you when that seems to be the case. If you can open the reader in its own tab, it may work there.
+
+## Layouts and languages
+
+| Layout | What is read as one page |
+|---|---|
+| One page at a time, or pages below each other | Each page |
+| Two facing pages | Both pages together |
+| Webtoon as one long image | One screen of it at a time |
+| Webtoon cut into short pieces | About one screen of pieces |
+
+**Automatic** works out the layout by itself. If pages are read in the wrong order, choose **Right to left**, **Left to right** or **Vertical strip** under **Layout** in the panel.
+
+Reading ahead needs pages that are images. Pages drawn by the site itself (on a canvas) are read one at a time.
+
+Pages can be in any language. The mood shown in the panel is always in English.
 
 ## Privacy
 

@@ -23,7 +23,8 @@ To try the extension, open `chrome://extensions`, turn on **Developer mode**, cl
 |---|---|
 | `extension/panel.html`, `panel.css`, `panel.js` | The side panel: look and behavior |
 | `extension/player.js` | The YouTube player: fading, seeking, ads |
-| `extension/watcher.js` | Runs in the manga tab and reports which page is in view |
+| `extension/watcher.js` | Runs in the manga tab and reports which images are where |
+| `extension/lib/layout.js` | Works out which page is in view and which come next |
 | `extension/lib/director.js` | The rules for when the music changes (plain code, easy to test) |
 | `extension/lib/gemini.js` | Calls to Gemini: analyzing songs and reading pages |
 | `extension/lib/access.js` | Works out which sites to ask access for |
