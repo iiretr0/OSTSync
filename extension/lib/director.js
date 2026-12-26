@@ -22,11 +22,12 @@ export function afterEnd(current, options) {
 }
 
 /**
- * Which pages to send next: the one in view if it is unknown, plus unknown upcoming ones.
+ * Which pages to send next: the one in view if it has no answer, plus upcoming ones without one.
+ * Upcoming pages that could not be loaded are left out until they are in view, where they can be captured.
  * Waits until two are missing (or the very next one is), so pages travel together and save requests.
  */
-export function pagesToRead(page, known) {
-  const missing = page.ahead.filter((next) => !known(next.key));
-  if (!known(page.key)) return [page, ...missing];
+export function pagesToRead(page, answered, failed) {
+  const missing = page.ahead.filter(({ key }) => !answered.has(key) && !failed.has(key));
+  if (!answered.has(page.key)) return [page, ...missing];
   return missing.length >= 2 || (missing.length && missing[0] === page.ahead[0]) ? missing : [];
 }

@@ -55,13 +55,20 @@ test('reads several pages in one request and refuses bad answers', async () => {
 
 test('asks about pages in groups', () => {
   const page = { key: '1', ahead: ['2', '3', '4'].map((key) => ({ key })) };
-  const ask = (...known) => pagesToRead(page, (key) => known.includes(key)).map((p) => p.key);
+  const ask = (...answered) => pagesToRead(page, new Set(answered), new Set()).map((p) => p.key);
   assert.deepEqual(ask(), ['1', '2', '3', '4']);
   assert.deepEqual(ask('1', '2', '3'), []); // one missing, far away: wait
   assert.deepEqual(ask('1', '2'), ['3', '4']);
   assert.deepEqual(ask('1', '3', '4'), ['2']);
   assert.deepEqual(ask('2', '3', '4'), ['1']);
   assert.deepEqual(ask('1', '2', '3', '4'), []);
+});
+
+test('reads a page in view even if it could not be loaded in advance', () => {
+  const page = { key: '1', ahead: [{ key: '2' }, { key: '3' }] };
+  const ask = (answered, failed) => pagesToRead(page, new Set(answered), new Set(failed)).map((p) => p.key);
+  assert.deepEqual(ask([], ['1', '2']), ['1', '3']);
+  assert.deepEqual(ask(['1'], ['2', '3']), []);
 });
 
 test('explains a wrong key, also when Gemini puts the error in a list', async () => {

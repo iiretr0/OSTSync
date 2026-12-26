@@ -496,12 +496,12 @@ function applyPage(session) {
 async function readAhead(session) {
   if (session.busy) return;
   session.busy = true;
-  const known = (key) => session.cache.has(key) || session.failed.has(key);
-  while (session === reading && pagesToRead(session.page, known).length) {
+  const { cache, failed } = session;
+  while (session === reading && pagesToRead(session.page, cache, failed).length) {
     await wait(Math.max(0, (session.nextRequest ?? 0) - Date.now()));
     if (session !== reading) break;
     const { page } = session; // the reader may have moved while waiting
-    const wanted = pagesToRead(page, known);
+    const wanted = pagesToRead(page, cache, failed);
     if (!wanted.length) break;
     try {
       const options = listOptions(ready());
@@ -514,11 +514,11 @@ async function readAhead(session) {
       const images = await Promise.all(ahead.map(({ key }) => Promise.race([session.loading.get(key), late])));
       ahead.forEach(({ key }, i) => {
         if (images[i]) loaded.push({ key, image: images[i] });
-        else if (images[i] === null) { session.failed.add(key); session.loading.delete(key); }
+        else if (images[i] === null) { failed.add(key); session.loading.delete(key); }
       });
       if (session !== reading) break;
       if (!loaded.length) {
-        if (!known(page.key)) break; // the manga tab is hidden; it reports again when shown
+        if (!cache.has(page.key)) break; // the manga tab is hidden; it reports again when shown
         continue;
       }
       session.nextRequest = Date.now() + PAGE_GAP_MS;
@@ -527,7 +527,7 @@ async function readAhead(session) {
         currentIndex: options.findIndex((option) => sameOption(option, current)),
       });
       loaded.forEach(({ key }, i) => {
-        session.cache.set(key, { mood: pages[i].mood, option: options[pages[i].choice] });
+        cache.set(key, { mood: pages[i].mood, option: options[pages[i].choice] });
         session.loading.delete(key);
       });
       if (session === reading) applyPage(session);
