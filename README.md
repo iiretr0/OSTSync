@@ -29,13 +29,27 @@ You need Chrome 116 or newer, and a free [Gemini API key](https://aistudio.googl
 1. Download this repository (**Code → Download ZIP**) and unzip it.
 2. Open `chrome://extensions` and turn on **Developer mode**.
 3. Click **Load unpacked** and choose the `extension` folder.
-4. Click the extension's icon to open the side panel, then save your Gemini key under **Gemini key**.
+4. Click the extension's icon to open the side panel.
+5. Get a Gemini key: sign in to [Google AI Studio](https://aistudio.google.com/apikey) with a Google account, create an API key and copy it.
+6. In the panel, open **Gemini key**, paste it and press **Save**. Treat the key like a password: don't share it.
 
 ## Use
 
 1. Paste a playlist link, press **Add**, then **Analyze songs**.
 2. Open a manga page, click the extension's icon there, and press **Start reading**. Chrome asks for access to that site the first time.
 3. Keep the side panel open: closing it stops the music.
+
+## Saving Gemini requests
+
+While you read, the panel shows how many requests this session has sent, how many pages were already known, and which model answered. Under **Music** you can stop sending pages:
+
+- **Follow the story** reads the pages and picks the music.
+- **Keep this music, read nothing** stays with the part that is playing.
+- **Always calm**, **Always tense** or **Always intense** plays the closest part you have.
+
+The music doesn't stop when Gemini can't help. Without a key, or when the free limits are used up, the panel says so and keeps playing parts of the songs you've already analyzed.
+
+The panel also shows what the player is doing: fading, waiting for an ad or loading, cooling down before the next change, or stalled. If it's stalled, press **Try again**.
 
 ## Good to know
 
