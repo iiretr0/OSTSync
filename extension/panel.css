@@ -177,6 +177,12 @@ label.line { margin-top: 8px; font-size: 13px; }
 .editor .energyText { width: 66px; font-variant-numeric: tabular-nums; }
 .editor input[type=range] { flex: 1; min-width: 0; accent-color: var(--tone); }
 .editor input[type=checkbox] { width: 16px; height: 16px; margin: 0; accent-color: var(--paper); }
+.split { margin-top: 8px; font-size: 13px; }
+.splitButton { padding: 5px 12px; border-radius: 7px; background: var(--line); font-weight: 650; }
+.splitButton:hover:not(:disabled) { background: #434e94; }
+.splitButton:disabled { opacity: .45; }
+.split .remove { margin-left: auto; }
+.editor > .note { margin-top: 8px; }
 .preview { margin-left: auto; padding: 5px 12px; border-radius: 7px; background: var(--tone); color: var(--ink); font-size: 13px; font-weight: 650; }
 .preview:disabled { opacity: .4; }
 .problem { margin-top: 8px; font-size: 13px; color: var(--energy-8); }

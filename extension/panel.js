@@ -2,7 +2,7 @@ import { ALL_SITES, imageSites, siteName, sitePattern } from './lib/access.js';
 import { MIN_PLAY_SECONDS, MOODS, afterEnd, closestPart, cooldownLeft, listOptions, pagesToRead, playableChoice, sameOption } from './lib/director.js';
 import { MODELS, analyzeWithGemini, readPages } from './lib/gemini.js';
 import { LAYOUTS, findPages } from './lib/layout.js';
-import { OLD_AFTER_DAYS, checkEdits, countSaved, importSongs, isOld, parsePlaylistId, parseVideoId, sizeText, timeText, validateParts } from './lib/parts.js';
+import { OLD_AFTER_DAYS, checkEdits, countSaved, findRoom, importSongs, isOld, middleOf, parsePlaylistId, parseVideoId, sizeText, splitDraft, splitProblem, timeText, validateParts } from './lib/parts.js';
 import { Player } from './player.js';
 
 const $ = (id) => document.getElementById(id);
@@ -113,6 +113,8 @@ function drawEditor({ id, draft }) {
   const strip = el('div', { className: 'strip' });
   const form = el('form', { className: 'editor', noValidate: true });
   const saveButton = el('button', { className: 'save', textContent: 'Save' });
+  const addButton = el('button', { type: 'button', textContent: 'Add part', onclick: () => addPart(checked.parts) });
+  const full = el('p', { className: 'note', textContent: 'The parts cover the whole song. To add one, split a part or make room first.' });
   let checked;
 
   const cards = draft.map((part, i) => {
@@ -142,32 +144,60 @@ function drawEditor({ id, draft }) {
     energy.append(energyText, inputs.energy);
     const loop = el('label', { className: 'line' });
     loop.append(inputs.canLoop, 'Can loop');
-    card.append(times, inputs.feeling, energy, loop, problem);
+    const splitAt = el('input', { className: 'time' });
+    let typed = false; // until then, the middle of the part is suggested
+    splitAt.setAttribute('aria-label', `Part ${i + 1}: time to split at`);
+    splitAt.oninput = () => { typed = true; check(); };
+    splitAt.onkeydown = (event) => {
+      if (event.key !== 'Enter') return;
+      event.preventDefault(); // Enter would save the form
+      splitButton.click();
+    };
+    const splitButton = el('button', { type: 'button', className: 'splitButton', textContent: 'Split' });
+    splitButton.setAttribute('aria-label', `Split part ${i + 1}`);
+    splitButton.onclick = () => changeParts(splitDraft(draft, i, splitAt.value), i + 1, `Part ${i + 1} is now two parts.`);
+    const remove = el('button', { type: 'button', className: 'quiet remove', textContent: 'Remove', disabled: draft.length === 1 });
+    remove.setAttribute('aria-label', `Remove part ${i + 1}`);
+    remove.onclick = () => changeParts(draft.toSpliced(i, 1), Math.min(i, draft.length - 2), `Part ${i + 1} removed. Cancel undoes all changes.`);
+    const split = el('div', { className: 'line split' });
+    split.append('Split at', splitAt, splitButton, remove);
+    const checkSplit = (part) => { // returns what to explain. A split that was not made never blocks saving.
+      if (!typed) splitAt.value = middleOf(part);
+      const found = splitProblem(part, splitAt.value);
+      splitButton.disabled = !!found;
+      splitAt.setAttribute('aria-invalid', typed && !!found);
+      if (typed && found) splitAt.setAttribute('aria-describedby', problem.id); else splitAt.removeAttribute('aria-describedby');
+      return typed ? found : '';
+    };
+    card.append(times, inputs.feeling, energy, loop, split, problem);
     form.append(card);
-    return { card, inputs, preview, energyText, problem };
+    return { card, inputs, preview, energyText, problem, checkSplit };
   });
 
   function check() {
     checked = checkEdits(draft, song.duration);
-    cards.forEach(({ card, inputs, preview, energyText, problem }, i) => {
+    cards.forEach(({ card, inputs, preview, energyText, problem, checkSplit }, i) => {
       const found = checked.problems[i];
       for (const [field, input] of Object.entries(inputs)) {
         input.setAttribute('aria-invalid', field in found);
         if (field in found) input.setAttribute('aria-describedby', problem.id); else input.removeAttribute('aria-describedby');
       }
-      const text = Object.values(found).join(' ');
+      const splitText = checkSplit(checked.parts[i]);
+      const text = Object.values(found).join(' ') || splitText;
       if (problem.textContent !== text) problem.textContent = text;
       energyText.textContent = `Energy ${draft[i].energy}`;
       setTone(card, draft[i].energy);
       preview.disabled = 'start' in found || 'end' in found;
     });
     saveButton.disabled = !checked.valid;
+    addButton.disabled = !findRoom(checked.parts, song.duration);
+    full.hidden = !addButton.disabled;
     if (checked.valid) fillStrip(strip, id, checked.parts.toSorted((a, b) => a.start - b.start));
   }
 
   const actions = el('div', { className: 'actions' });
-  actions.append(saveButton, el('button', { type: 'button', textContent: 'Cancel', onclick: () => stopEditing('Changes discarded.') }));
-  form.append(actions);
+  actions.append(saveButton, addButton, el('button', { type: 'button', textContent: 'Cancel', onclick: () => stopEditing('Changes discarded.') }));
+  form.append(actions, full);
   form.onsubmit = async (event) => {
     event.preventDefault();
     if (!checked.valid) return;
@@ -186,6 +216,23 @@ function startEditing(id) {
   opened.set(id, true);
   render();
   rows.get(id).li.querySelector('input').focus();
+}
+
+/** Shows the edited song with other parts, and goes on in the feeling of the one at `focus`. */
+function changeParts(draft, focus, message) {
+  editing = { ...editing, draft };
+  render();
+  const card = rows.get(editing.id).li.querySelectorAll('fieldset')[focus];
+  card.querySelector('.feelingInput').focus({ preventScroll: true });
+  card.scrollIntoView({ block: 'center' }); // not under the video, which stays at the top
+  say(message);
+}
+
+/** Adds a part where the song has none yet. Its feeling is left for the reader to write. */
+function addPart(parts) {
+  const { start, end, index } = findRoom(parts, songs[editing.id].duration);
+  const part = { start, end, feeling: '', energy: 5, canLoop: false };
+  changeParts(editing.draft.toSpliced(index, 0, part), index, 'Part added. Describe its feeling.');
 }
 
 async function stopEditing(message) {
