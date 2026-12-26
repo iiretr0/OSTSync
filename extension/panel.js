@@ -1,6 +1,6 @@
 import { ALL_SITES, imageSites, siteName, sitePattern } from './lib/access.js';
-import { afterEnd, listOptions, pagesToRead, sameOption, shouldSwitch } from './lib/director.js';
-import { analyzeWithGemini, readPages } from './lib/gemini.js';
+import { MIN_PLAY_SECONDS, MOODS, afterEnd, closestPart, cooldownLeft, listOptions, pagesToRead, playableChoice, sameOption } from './lib/director.js';
+import { MODELS, analyzeWithGemini, readPages } from './lib/gemini.js';
 import { LAYOUTS, findPages } from './lib/layout.js';
 import { OLD_AFTER_DAYS, checkEdits, countSaved, importSongs, isOld, parsePlaylistId, parseVideoId, sizeText, timeText, validateParts } from './lib/parts.js';
 import { Player } from './player.js';
@@ -21,6 +21,8 @@ let analyzing = false;
 let reading = null; // { tabId, windowId, origin, page, applied, cache, failed, busy, mood }
 let current = null; // the option chosen last
 let since = 0;
+let mode = 'follow'; // 'follow' the story, 'keep' this music, or one of MOODS. Only 'follow' sends pages.
+let failedOption = null; // what YouTube did not start
 let editing = null; // { id, draft }: the song whose parts are being edited
 let layout = 'auto'; // one of LAYOUTS
 let noticeSeen = false; // whether the reader has seen what is sent to Google
@@ -226,9 +228,12 @@ function render() {
   $('read').textContent = reading ? 'Stop reading' : 'Start reading';
   $('read').disabled = !player.ready || analyzing || (!reading && !ready().length);
   $('load').querySelector('button').disabled = !player.ready || analyzing || !!reading;
+  $('mode').disabled = !player.ready || analyzing || !ready().length;
   $('clear').disabled = $('import').disabled = analyzing || !!reading;
   showAccess();
   showSaved();
+  showUsage();
+  showState();
   const drawn = queue.map(songRow);
   const shown = $('songs').children;
   if (drawn.length !== shown.length) $('songs').replaceChildren(...drawn);
@@ -236,24 +241,76 @@ function render() {
 }
 
 async function playOption(option) {
+  const looping = sameOption(option, current); // the cooldown counts from when this music was new
   current = option;
-  since = Date.now();
+  failedOption = null;
+  if (!looping) since = Date.now();
   render();
-  say('Waiting for YouTube (loading or an ad)…');
+  say(`Next: ${option.part.feeling}.`);
   try {
     if (await player.play(option)) {
-      since = Date.now();
+      if (!looping) since = Date.now();
       say(`Playing from ${clock(option.part.start)}.${reading?.mood ? ` This page: ${reading.mood}` : ''}`);
     }
   } catch (error) {
     say(`“${option.title}”: ${error.message}.`);
     if (current === option) current = null; // nothing is playing, so the next page may choose again
+    if (!player.unplayable) failedOption = option;
     if (player.unplayable && songs[option.videoId]) { // unplayable, so do not choose it again
       songs[option.videoId] = { ...songs[option.videoId], parts: undefined, skipped: error.message };
       if (editing?.id === option.videoId) editing = null;
       await save();
+      const other = option.preview || current ? null : closestPart(listOptions(ready()), option.part.energy);
+      if (other) return playOption(other); // ends, because every song that cannot be played is taken out
     }
     render();
+  }
+}
+
+/** Keeps the music going when Gemini cannot choose. What is playing stays. */
+function playWithoutGemini(energy) {
+  const option = current ? null : closestPart(listOptions(ready()), energy);
+  if (option) playOption(option);
+}
+
+const STATES = { fading: 'Fading', waiting: 'Waiting for an ad or loading', stalled: 'Stalled', paused: 'Paused in the player' };
+
+function showState() {
+  const left = reading && mode === 'follow' && current ? Math.ceil(MIN_PLAY_SECONDS - (Date.now() - since) / 1000) : 0;
+  const cooling = left > 0 ? `Cooling down ${left}s${reading.changing ? ', then the music changes' : ''}` : '';
+  const text = STATES[player.state] ?? (player.state === 'playing' ? cooling : '');
+  if ($('state').textContent !== text) $('state').textContent = text;
+  $('stateLine').hidden = !text;
+  $('retry').hidden = player.state !== 'stalled' || !(current ?? failedOption);
+}
+player.onState = showState;
+setInterval(showState, 500); // counts the cooldown down
+$('retry').onclick = () => playOption(current ?? failedOption);
+
+/** What this reading session has cost, and why pages are not being read. */
+function showUsage() {
+  if (!reading) {
+    $('usage').textContent = current && !apiKey ? 'No Gemini key: pages are not read, the music just plays.' : '';
+    return;
+  }
+  const { requests, reused, model, problem } = reading;
+  const used = `${plural(requests, 'request')} to Gemini, ${plural(reused, 'page')} already known${model ? `, ${model}${model === MODELS[0] ? '' : ' (backup model)'}` : ''}.`;
+  $('usage').textContent = mode !== 'follow' ? `${used} Pages are not being read.` : problem ? `${used} ${problem}` : used;
+}
+
+$('mode').onchange = () => { mode = $('mode').value; applyMode(); };
+
+function applyMode() {
+  showUsage();
+  if (mode in MOODS) {
+    const option = closestPart(listOptions(ready()), MOODS[mode], current);
+    if (option && !sameOption(option, current)) playOption(option);
+  } else if (mode === 'keep') {
+    if (reading) playWithoutGemini(reading.energy);
+  } else if (reading?.page) {
+    reading.applied = false;
+    applyPage(reading);
+    readAhead(reading);
   }
 }
 player.onEnd = async (option) => {
@@ -427,7 +484,11 @@ const allow = (sites) => chrome.permissions.request({ origins: sites }); // only
 $('read').onclick = async () => {
   if (reading) return stopReading('Stopped.');
   if (mustFinishEditing()) return;
-  if (!apiKey) { $('settings').open = true; return say('Add your Gemini key first.'); }
+  if (!apiKey) {
+    $('settings').open = true;
+    say('Add your Gemini key to follow the story.');
+    return playWithoutGemini();
+  }
   if (needsNotice($('read').onclick)) return;
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   // Chrome tells the address only after a click on the icon in that tab, or when the site is already allowed.
@@ -436,7 +497,7 @@ $('read').onclick = async () => {
   if (!site) return say('Open a manga page first. Chrome does not allow this one.');
   // Needed to follow the reader across chapters. Nothing slow may come before it, or the click no longer counts.
   if (!(await allow([site]))) return say(`Without access to ${siteName(site)}, the extension cannot see the manga page.`);
-  reading = { tabId: tab.id, windowId: tab.windowId, page: null, applied: false, cache: new Map(), failed: new Set(), loading: new Map(), hosts: new Set(), busy: false, mood: '' };
+  reading = { tabId: tab.id, windowId: tab.windowId, page: null, applied: false, cache: new Map(), failed: new Set(), loading: new Map(), hosts: new Set(), busy: false, mood: '', requests: 0, reused: 0, model: '', problem: '' };
   render();
   say('Looking for a manga page…');
   try { await inject(tab.id); } catch { stopReading('Chrome does not allow this page. Open a manga page and try again.'); }
@@ -444,8 +505,11 @@ $('read').onclick = async () => {
 
 async function stopReading(message) {
   const { tabId } = reading;
+  reading.wake?.();
+  clearTimeout(reading.timer);
   reading = null;
   current = null;
+  $('mode').value = mode = 'follow';
   $('ahead').textContent = '';
   $('blocked').hidden = $('frame').hidden = true;
   render();
@@ -532,7 +596,11 @@ function updatePage(session, again) {
   session.found = true;
   const pages = [page, ...page.ahead].map(({ key }) => key).join('\n');
   const changed = pages !== session.pages;
-  if (page.key !== session.page?.key) session.applied = false;
+  if (page.key !== session.page?.key) {
+    session.applied = session.changing = false;
+    clearTimeout(session.timer);
+    if (session.page && session.cache.has(page.key)) session.reused++;
+  }
   session.page = page;
   session.pages = pages;
   if (!changed && !again) return;
@@ -660,21 +728,44 @@ function showAhead(session) {
 /** Plays the music for the page in view, if its answer is known. */
 function applyPage(session) {
   showAhead(session);
+  showUsage();
   const result = session.cache.get(session.page.key);
-  if (!result || session.applied) return;
-  session.applied = true;
+  if (!result || session.applied || mode !== 'follow') return;
   session.mood = result.mood;
-  if (shouldSwitch(current, result.option, (Date.now() - since) / 1000)) playOption(result.option);
-  else say(`Page: ${result.mood}. Keeping the music.`);
+  session.energy = result.energy;
+  const option = playableChoice(result, listOptions(ready()));
+  clearTimeout(session.timer);
+  session.changing = false;
+  if (!option) return;
+  const left = sameOption(option, current) ? 0 : cooldownLeft(current, option, (Date.now() - since) / 1000);
+  if (left > 0) { // the page may still be in view when the music may change
+    session.changing = true;
+    session.timer = setTimeout(() => { if (session === reading) applyPage(session); }, left * 1000 + 50);
+    return say(`Page: ${result.mood}.`);
+  }
+  session.applied = true;
+  if (sameOption(option, current)) say(`Page: ${result.mood}. Keeping the music.`);
+  else playOption(option);
 }
+
+/** Waits until the next request is allowed. session.wake ends it early. */
+const waitForTurn = (session) => Promise.race([
+  wait(Math.max(0, (session.nextRequest ?? 0) - Date.now())), new Promise((resolve) => { session.wake = resolve; }),
+]);
 
 async function readAhead(session) {
   if (session.busy) return;
   session.busy = true;
   const { cache, failed } = session;
-  while (session === reading && pagesToRead(session.page, cache, failed).length) {
-    await wait(Math.max(0, (session.nextRequest ?? 0) - Date.now()));
-    if (session !== reading) break;
+  while (session === reading && mode === 'follow' && pagesToRead(session.page, cache, failed).length) {
+    await waitForTurn(session);
+    if (session !== reading || mode !== 'follow') break;
+    if (!apiKey) {
+      session.problem = 'No Gemini key: pages are not read.';
+      showUsage();
+      playWithoutGemini(session.energy);
+      break;
+    }
     const { page } = session; // the reader may have moved while waiting
     const wanted = pagesToRead(page, cache, failed);
     if (!wanted.length) break;
@@ -697,17 +788,28 @@ async function readAhead(session) {
         continue;
       }
       session.nextRequest = Date.now() + PAGE_GAP_MS;
-      const { pages } = await readPages({
+      const { pages, model } = await readPages({
         images: loaded.map(({ image }) => image), options, apiKey, previousMood: session.mood, direction: page.direction,
+        onRequest: () => { session.requests++; if (session === reading) showUsage(); },
         currentIndex: options.findIndex((option) => sameOption(option, current)),
       });
       loaded.forEach(({ key }, i) => {
-        cache.set(key, { mood: pages[i].mood, option: options[pages[i].choice] });
+        cache.set(key, { mood: pages[i].mood, energy: pages[i].energy, option: options[pages[i].choice] });
         session.loading.delete(key);
       });
+      session.model = model;
+      session.problem = '';
       if (session === reading) applyPage(session);
     } catch (error) {
-      if (session === reading && !session.cache.has(session.page.key)) say(`${error.message} The music stays as it is.`);
+      if (session === reading) {
+        const again = new Date(Date.now() + Math.min(error.retryAfter ?? 0, 600) * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+        session.problem = error.limited ? `Gemini’s free limit is reached. New pages are read again after ${again}.` : '';
+        showUsage();
+        if (!session.cache.has(session.page.key)) {
+          say(error.limited ? 'The music goes on without reading pages.' : `${error.message} The music goes on.`);
+          if (!error.noAccess) playWithoutGemini(session.energy);
+        }
+      }
       if (!error.noAccess) session.nextRequest = Date.now() + (error.limited ? Math.min(error.retryAfter, 600) * 1000 : PAGE_GAP_MS);
       if (session.page === page) break; // turning the page tries again
     }
@@ -727,6 +829,10 @@ $('keyForm').onsubmit = async (event) => {
   $('key').value = '';
   $('settings').open = !apiKey;
   say(apiKey ? 'Key saved.' : 'Key removed.');
+  if (!reading) return showUsage();
+  reading.nextRequest = 0; // the limits belong to the key
+  reading.wake?.();
+  if (reading.page) readAhead(reading);
 };
 
 await chrome.storage.local.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' }); // keep the key away from web pages

@@ -13,7 +13,12 @@
       <div id="score" class="strip" aria-hidden="true"></div>
     </div>
     <p id="status" role="status">Loading the YouTube player…</p>
+    <div id="stateLine" hidden>
+      <span id="state"></span>
+      <button id="retry">Try again</button>
+    </div>
     <p id="ahead"></p>
+    <p id="usage"></p>
     <p id="frame" hidden></p>
     <div id="blocked" hidden>
       <p id="blockedText"></p>
@@ -26,7 +31,16 @@
         <input id="volume" type="range" min="0" max="100" value="70" aria-label="Volume">
       </label>
     </div>
-    <label class="layout">Layout
+    <label class="choice">Music
+      <select id="mode">
+        <option value="follow">Follow the story</option>
+        <option value="keep">Keep this music, read nothing</option>
+        <option value="calm">Always calm</option>
+        <option value="tense">Always tense</option>
+        <option value="intense">Always intense</option>
+      </select>
+    </label>
+    <label class="choice">Layout
       <select id="layout">
         <option value="auto">Automatic</option>
         <option value="rtl">Right to left (manga)</option>
