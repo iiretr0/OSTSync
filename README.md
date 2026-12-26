@@ -20,7 +20,7 @@
 2. **Analyze once.** Gemini listens to each song and splits it into parts, with a feeling, an energy from 1 to 10, and whether it can loop. The result is saved, so a song is only analyzed again if you ask for it.
 3. **Read.** Open a manga page and press **Start reading**. Gemini looks at the page, picks the best part, and the extension fades to it.
 
-You can play any part by hand. If Gemini got a part wrong, open the song and press **Edit parts**: change its times, feeling, energy or whether it loops, and press **Preview** to hear it. **Export** and **Import** save your songs as a JSON file and load them back.
+You can play any part by hand. If Gemini got a part wrong, open the song and press **Edit parts**: change its times, feeling, energy or whether it loops, and press **Preview** to hear it. If two moods ended up in one part, **Split** it at the time you choose. You can also **Remove** a part, or **Add** one where the song has none. **Export** and **Import** save your songs as a JSON file and load them back.
 
 ## Install
 

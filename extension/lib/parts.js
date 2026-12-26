@@ -125,7 +125,48 @@ export function checkEdits(draft, duration) {
     const before = parts[order[n - 1]];
     if (before && parts[i].start < before.end) problems[i].start ??= `Overlaps the part that ends at ${timeText(before.end)}.`;
   });
-  return { parts, problems, valid: problems.every((found) => !Object.keys(found).length) };
+  return { parts, problems, valid: parts.length > 0 && problems.every((found) => !Object.keys(found).length) };
+}
+
+/** Why a part cannot be split at `at` (text like "1:05"), or '' if it can. `part` has its times in seconds. */
+export function splitProblem({ start, end }, at) {
+  const time = parseTime(String(at).trim());
+  if (!(end - start >= 2 * MIN_EDIT_SECONDS)) return `Only parts of ${2 * MIN_EDIT_SECONDS} seconds or more can be split.`;
+  if (Number.isNaN(time)) return 'Write the time to split at like 1:05.';
+  if (time - start < MIN_EDIT_SECONDS || end - time < MIN_EDIT_SECONDS) {
+    return `Split between ${timeText(start + MIN_EDIT_SECONDS)} and ${timeText(end - MIN_EDIT_SECONDS)}.`;
+  }
+  return '';
+}
+
+/** The middle of a part as text, in whole seconds when there is room. '' while its times cannot be used. */
+export function middleOf({ start, end }) {
+  if (!(end > start)) return '';
+  const middle = (start + end) / 2;
+  return timeText(end - start > 2 * MIN_EDIT_SECONDS + 1 ? Math.round(middle) : middle);
+}
+
+/** Splits a part of a draft in two. Both halves keep its feeling, energy and loop answer. */
+export function splitDraft(draft, i, at) {
+  const time = String(at).trim();
+  return draft.toSpliced(i, 1, { ...draft[i], end: time }, { ...draft[i], start: time });
+}
+
+/**
+ * Where a new part fits: the longest stretch that no part covers, as { start, end, index } with the times as text
+ * and its place among the parts. Null without room. `parts` have their times in seconds; unusable ones are ignored.
+ */
+export function findRoom(parts, duration) {
+  const usable = parts.filter(({ start, end }) => end > start).sort((a, b) => a.start - b.start);
+  let room = null;
+  let from = 0;
+  for (const { start, end } of [...usable, { start: duration, end: duration }]) {
+    if (start - from >= MIN_EDIT_SECONDS && !(room && start - from <= room.end - room.start)) room = { start: from, end: start };
+    from = Math.max(from, end);
+  }
+  if (!room) return null;
+  const after = parts.findIndex(({ start }) => start >= room.end);
+  return { start: timeText(room.start), end: timeText(room.end), index: after < 0 ? parts.length : after };
 }
 
 export const OLD_AFTER_DAYS = 30;

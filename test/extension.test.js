@@ -3,7 +3,7 @@ import test from 'node:test';
 import { imageSites, siteName, sitePattern } from '../extension/lib/access.js';
 import { afterEnd, closestPart, cooldownLeft, listOptions, pagesToRead, playableChoice, shouldSwitch } from '../extension/lib/director.js';
 import { readPages } from '../extension/lib/gemini.js';
-import { checkEdits, countSaved, importSongs, isOld, isPlayable, parsePlaylistId, sizeText, timeText } from '../extension/lib/parts.js';
+import { checkEdits, countSaved, findRoom, importSongs, isOld, isPlayable, middleOf, parsePlaylistId, sizeText, splitDraft, splitProblem, timeText } from '../extension/lib/parts.js';
 
 const part = (start, energy, canLoop = true) => ({ start, end: start + 30, feeling: 'calm', energy, canLoop });
 const songs = [
@@ -163,6 +163,43 @@ test('edited songs can still be exported and imported', () => {
   assert.equal(song.edited, true);
   assert.equal(importSongs(JSON.stringify(songs[0]))[0].edited, undefined); // files from before still work
 });
+
+test('splits a part at a chosen time', () => {
+  const draft = [
+    { start: '0:00', end: '1:00', feeling: 'calm', energy: 2, canLoop: true },
+    { start: '1:00', end: '1:40', feeling: 'loud', energy: 9, canLoop: false },
+  ];
+  const split = splitDraft(draft, 0, ' 0:20.5 ');
+  assert.deepEqual(split.map(({ start, end, energy }) => [start, end, energy]), [['0:00', '0:20.5', 2], ['0:20.5', '1:00', 2], ['1:00', '1:40', 9]]);
+  assert.equal(draft.length, 2);
+  const { parts, valid } = checkEdits(split, 100);
+  assert.equal(valid, true);
+  assert.deepEqual(importSongs(JSON.stringify({ ...songs[0], parts }))[0].parts, parts);
+});
+
+test('explains where a part cannot be split', () => {
+  const long = { start: 10, end: 40 };
+  for (const time of ['0:13', '0:25', '0:37']) assert.equal(splitProblem(long, time), '');
+  for (const time of ['0:05', '0:12', '0:38', '2:00']) assert.equal(splitProblem(long, time), 'Split between 0:13 and 0:37.');
+  assert.match(splitProblem(long, '20'), /like 1:05/);
+  assert.match(splitProblem({ start: 0, end: 5 }, '0:02'), /6 seconds or more/);
+  assert.match(splitProblem({ start: NaN, end: 5 }, '0:02'), /6 seconds or more/);
+  assert.equal(middleOf({ start: 0, end: 61 }), '0:31');
+  assert.equal(middleOf({ start: NaN, end: 61 }), '');
+  assert.equal(splitProblem({ start: 0.5, end: 6.5 }, middleOf({ start: 0.5, end: 6.5 })), '');
+});
+
+test('finds room for a new part', () => {
+  const at = (start, end) => ({ start, end });
+  assert.deepEqual(findRoom([at(0, 30), at(40, 60), at(80, 100)], 100), { start: '1:00', end: '1:20', index: 2 });
+  assert.deepEqual(findRoom([at(20, 100)], 100), { start: '0:00', end: '0:20', index: 0 });
+  assert.deepEqual(findRoom([at(0, 90)], 99.999), { start: '1:30', end: '1:39.99', index: 1 });
+  assert.equal(findRoom([at(0, 50), at(52, 100)], 100), null); // 2 seconds are too short
+  assert.equal(findRoom([at(0, 100), at(10, 20)], 100), null); // overlapping parts
+  assert.deepEqual(findRoom([at(NaN, 50), at(0, 60)], 100), { start: '1:00', end: '1:40', index: 2 });
+});
+
+test('a song needs at least one part', () => assert.equal(checkEdits([], 100).valid, false));
 
 test('the cooldown counts down, and a jump of 4 in energy skips it', () => {
   const at = (energy, start = 0) => ({ videoId: 'x', part: part(start, energy) });
