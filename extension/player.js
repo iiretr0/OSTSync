@@ -4,6 +4,9 @@ const YOUTUBE = 'https://www.youtube.com';
 const PLAYING = 1;
 const ENDED = 0;
 const FADE_MS = 800;
+const PAUSED = 2;
+const FROZEN_MS = 2_000;  // the song stands still: an ad, or loading
+const STALL_MS = 30_000;  // longer than most ads
 export const PLAYER_ERRORS = {
   2: 'the link is not valid',
   5: 'YouTube could not play it here',
@@ -25,6 +28,10 @@ export class Player {
   watch = null;  // timer that looks for the end of the active part
   run = 0;       // goes up on each new action, which cancels older ones
   onEnd = () => {};
+  state = 'idle'; // 'fading', 'waiting' (an ad or loading, YouTube does not say which), 'playing', 'paused' or 'stalled'
+  onState = () => {};
+  #movedAt = 0;   // when the song's time last changed
+  #lastTime = -1;
 
   async open(container) {
     // YouTube requires a Referer, and Chrome sends none from extension pages.
@@ -85,7 +92,13 @@ export class Player {
     if (option) this.watch = setInterval(() => this.#watchEnd(), 100);
   }
 
-  #reset() { this.error = null; this.unplayable = false; this.#setActive(null); return ++this.run; }
+  #reset() { this.error = null; this.unplayable = false; this.#setActive(null); this.#setState('idle'); return ++this.run; }
+
+  #setState(state) {
+    if (state === this.state) return;
+    this.state = state;
+    this.onState(state);
+  }
 
   async readPlaylist(list) {
     this.#reset();
@@ -122,8 +135,13 @@ export class Player {
   /** Fades out, moves to the part, waits out ads and buffering, fades in. False if replaced. */
   async play(option) {
     const run = this.#reset();
-    if (this.playing) await this.#fade(0, run);
+    if (this.playing) {
+      this.#setState('fading');
+      await this.#fade(0, run);
+    }
     if (run !== this.run) return false;
+    this.#setState('waiting');
+    const asked = Date.now();
     this.#level(0);
     const { start } = option.part;
     if (this.info.videoData?.video_id === option.videoId && this.info.playerState !== ENDED) {
@@ -135,17 +153,24 @@ export class Player {
     this.info.currentTime = -1; // wait for fresh information
     try {
       await this.#until(
-        () => run !== this.run
-          || (this.playing && this.info.videoData?.video_id === option.videoId && Math.abs(this.info.currentTime - start) < 10),
+        () => {
+          if (run !== this.run) return true;
+          if (Date.now() - asked > STALL_MS) this.#setState('stalled'); // keeps waiting: it may be a long ad
+          return this.playing && this.info.videoData?.video_id === option.videoId && Math.abs(this.info.currentTime - start) < 10;
+        },
         120_000, 'YouTube did not start. Press play in the player');
     } catch (error) {
       if (run !== this.run) return false;
       this.#level(this.volume);
+      this.#setState(this.unplayable ? 'idle' : 'stalled');
       throw error;
     }
     if (run !== this.run) return false;
+    this.#setState('fading');
     await this.#fade(this.volume, run);
     if (run !== this.run) return false;
+    this.#movedAt = Date.now();
+    this.#setState('playing');
     this.#setActive(option);
     return true;
   }
@@ -158,8 +183,18 @@ export class Player {
     this.#level(this.volume);
   }
 
+  /** Notices when the song stands still while it should play. */
+  #watchState() {
+    const { playerState, currentTime } = this.info;
+    if (currentTime !== this.#lastTime || playerState === PAUSED) this.#movedAt = Date.now();
+    this.#lastTime = currentTime;
+    const still = Date.now() - this.#movedAt;
+    this.#setState(playerState === PAUSED ? 'paused' : still > STALL_MS ? 'stalled' : still > FROZEN_MS ? 'waiting' : 'playing');
+  }
+
   #watchEnd() {
     const option = this.active;
+    this.#watchState();
     const nearEnd = this.playing && this.info.currentTime >= option.part.end - FADE_MS / 1000 - 0.5;
     if (!nearEnd && this.info.playerState !== ENDED) return;
     this.#setActive(null);
