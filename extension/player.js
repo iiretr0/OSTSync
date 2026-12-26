@@ -128,9 +128,11 @@ export class Player {
   async #fade(to, run) {
     const from = this.level;
     // By the clock, not by counting steps: Chrome slows timers down in a window that is covered.
-    for (const began = Date.now(); run === this.run && this.level !== to;) {
-      await wait(FADE_MS / 12);
-      if (run === this.run) this.#level(Math.round(from + (to - from) * Math.min(1, (Date.now() - began) / FADE_MS)));
+    const began = Date.now();
+    for (let done = 0; done < 1 && run === this.run;) {
+      done = Math.min(1, (Date.now() - began) / FADE_MS);
+      this.#level(Math.round(from + (to - from) * done));
+      await wait(FADE_MS / 12); // also after the last step, so that the player has heard it
     }
   }
 
