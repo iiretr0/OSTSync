@@ -102,7 +102,7 @@ Pages can be in any language. The mood shown in the panel is always in English.
 ## Privacy
 
 - Your keys and your song parts stay in your browser's extension storage (not encrypted). Each key is sent only to its own provider.
-- While you read, pictures of the manga page in view and the next 3 are sent to Gemini, or to the provider you chose under **Page reading**, with your songs' titles and the feelings of their parts. What another provider keeps is up to its own terms. On Gemini's the free tier, Google may use them to improve its products.
+- While you read, pictures of the manga page in view and the next 3 are sent to Gemini, or to the provider you chose under **Page reading**, with your songs' titles and the feelings of their parts. What another provider keeps is up to its own terms. On Gemini's free tier, Google may use them to improve its products.
 - To analyze a song, its YouTube link is sent to Gemini. The player is YouTube's own, so YouTube sees what you play.
 - The panel shows all this before anything is sent for the first time, and again when you choose a new provider.
 - Under **Saved data** you can delete the saved song parts. Page pictures are never saved, and the answers about them are forgotten when you stop reading.
