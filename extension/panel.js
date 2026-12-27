@@ -1,10 +1,12 @@
 import { ALL_SITES, imageSites, siteName, sitePattern } from './lib/access.js';
 import { MIN_PLAY_SECONDS, MOODS, afterEnd, closestPart, cooldownLeft, listOptions, pagesToRead, playableChoice, sameOption } from './lib/director.js';
 import { chooseSource, joinFrames } from './lib/frames.js';
-import { MODELS, analyzeWithGemini, readPages } from './lib/gemini.js';
+import { MODELS, analyzeWithGemini } from './lib/gemini.js';
 import { packState } from './lib/handover.js';
 import { LAYOUTS, findPages } from './lib/layout.js';
 import { OLD_AFTER_DAYS, checkEdits, countSaved, findRoom, importSongs, isOld, isPlayable, middleOf, parsePlaylistId, parseVideoId, sizeText, splitDraft, splitProblem, timeText, validateParts } from './lib/parts.js';
+import { PROVIDERS, chooseReader } from './lib/providers/index.js';
+import { cleanAddress } from './lib/providers/openai-compatible.js';
 import { Player } from './player.js';
 
 const $ = (id) => document.getElementById(id);
@@ -17,7 +19,9 @@ const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const inWindow = location.search === '?window'; // the small player window that opens when the panel closes
 const player = new Player();
-let apiKey = '';
+let apiKey = ''; // for Gemini
+let readers = {}; // { provider, configs }: who reads the pages, and what was saved for each provider but Gemini
+let testing = false; // whether a provider is being tested
 let queue = [];  // video IDs in playlist order
 let songs = {};  // video ID -> { title, duration, parts, skipped, error }. `skipped` says why YouTube refused it
 let analyzing = false;
@@ -29,11 +33,12 @@ let failedOption = null; // what YouTube did not start
 let editing = null; // { id, draft }: the song whose parts are being edited
 let layout = 'auto'; // one of LAYOUTS
 let moved = null; // what the other page handed over, until it plays here
-let noticeSeen = false; // whether the reader has seen what is sent to Google
+let agreed = []; // the sites of the AI providers that the reader has agreed to send something to
 let afterNotice = null; // what to do once they have
 const opened = new Map(); // video ID -> whether the reader opened or closed its parts
 const rows = new Map(); // video ID -> its drawn row, and what the row was drawn from
 
+const pageReader = () => chooseReader(readers, apiKey);
 const save = () => chrome.storage.local.set({ queue, songs });
 const ready = () => queue.map((id) => songs[id]).filter(isPlayable);
 const unfinished = () => queue.filter((id) => !songs[id]?.parts && !songs[id]?.skipped);
@@ -282,10 +287,11 @@ function render() {
   $('analyze').hidden = !analyzing && !left;
   $('analyze').disabled = !player.ready || !!reading || (!analyzing && !left);
   $('read').textContent = inWindow ? 'Stop the music' : reading ? 'Stop reading' : 'Start reading';
-  $('read').disabled = !player.ready || analyzing || (!reading && !inWindow && !ready().length);
+  $('read').disabled = !player.ready || analyzing || testing || (!reading && !inWindow && !ready().length);
   $('load').querySelector('button').disabled = !player.ready || analyzing || !!reading;
   $('mode').disabled = !player.ready || analyzing || !ready().length;
   $('clear').disabled = $('import').disabled = analyzing || !!reading;
+  $('readerFields').disabled = testing || !!reading; // a session keeps the provider that the reader agreed to
   showAccess();
   showSaved();
   showUsage();
@@ -332,8 +338,8 @@ async function playOption(option, from) {
   }
 }
 
-/** Keeps the music going when Gemini cannot choose. What is playing stays. */
-function playWithoutGemini(energy) {
+/** Keeps the music going when nobody reads the pages. What is playing stays. */
+function playWithoutPages(energy) {
   const option = current ? null : closestPart(listOptions(ready()), energy);
   if (option) playOption(option);
 }
@@ -354,12 +360,13 @@ $('retry').onclick = () => playOption(current ?? failedOption);
 
 /** What this reading session has cost, and why pages are not being read. */
 function showUsage() {
+  const { id, name, ready: canRead } = pageReader();
   if (!reading) {
-    $('usage').textContent = current && !apiKey ? 'No Gemini key: pages are not read, the music just plays.' : '';
+    $('usage').textContent = current && !canRead ? 'No Gemini key: pages are not read, the music just plays.' : '';
     return;
   }
   const { requests, reused, model, problem } = reading;
-  const used = `${plural(requests, 'request')} to Gemini, ${plural(reused, 'page')} already known${model ? `, ${model}${model === MODELS[0] ? '' : ' (backup model)'}` : ''}.`;
+  const used = `${plural(requests, 'request')} to ${name}, ${plural(reused, 'page')} already known${model ? `, ${model}${id !== 'gemini' || model === MODELS[0] ? '' : ' (backup model)'}` : ''}.`;
   $('usage').textContent = mode !== 'follow' ? `${used} Pages are not being read.` : problem ? `${used} ${problem}` : used;
 }
 
@@ -371,7 +378,7 @@ function applyMode() {
     const option = closestPart(listOptions(ready()), MOODS[mode], current);
     if (option && !sameOption(option, current)) playOption(option);
   } else if (mode === 'keep') {
-    if (reading) playWithoutGemini(reading.energy);
+    if (reading) playWithoutPages(reading.energy);
   } else if (reading?.page) {
     reading.applied = false;
     applyPage(reading);
@@ -387,10 +394,10 @@ player.onEnd = async (option) => {
   await player.stop();
 };
 
-/** Shows what leaves the browser before anything is sent for the first time, then goes on with `next`. */
-function needsNotice(next) {
-  if (noticeSeen) return false;
-  afterNotice = next;
+/** Shows what leaves the browser before anything is sent to a provider for the first time, then goes on with `next`. */
+function needsNotice({ site }, next) {
+  if (agreed.includes(site)) return false;
+  afterNotice = () => { agreed = [...agreed, site]; chrome.storage.local.set({ agreed }); next(); };
   $('agree').hidden = false;
   $('privacy').open = true;
   $('privacy').scrollIntoView({ block: 'end' });
@@ -399,8 +406,6 @@ function needsNotice(next) {
   return true;
 }
 $('agreed').onclick = () => {
-  noticeSeen = true;
-  chrome.storage.local.set({ noticeSeen });
   $('agree').hidden = true;
   $('privacy').open = false;
   scrollTo({ top: 0 });
@@ -436,8 +441,8 @@ $('analyze').onclick = () => {
 /** Analyzes songs one by one. A song that already has parts keeps them until the new ones are there. */
 async function analyze(ids) {
   if (!player.ready || analyzing || reading || mustFinishEditing()) return;
-  if (!apiKey) { $('settings').open = true; return say('Add your Gemini key first.'); }
-  if (needsNotice(() => analyze(ids))) return;
+  if (!apiKey) { $('settings').open = true; return say('Add your Gemini key first: only Gemini can listen to songs. Or import songs that were analyzed before.'); }
+  if (needsNotice(PROVIDERS.gemini, () => analyze(ids))) return;
   analyzing = true;
   current = null;
   let limited = false;
@@ -569,19 +574,21 @@ $('read').onclick = async () => {
   if (inWindow && !reading) return closeWindow();
   if (reading) return stopReading('Stopped.');
   if (mustFinishEditing()) return;
-  if (!apiKey) {
+  const reader = pageReader();
+  if (!reader.ready) {
     $('settings').open = true;
-    say('Add your Gemini key to follow the story.');
-    return playWithoutGemini();
+    say('To follow the story, add your Gemini key, or choose another provider under Page reading.');
+    return playWithoutPages();
   }
-  if (needsNotice($('read').onclick)) return;
+  if (needsNotice(reader, $('read').onclick)) return;
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   // Chrome tells the address only after a click on the icon in that tab, or when the site is already allowed.
   if (!tab?.url) return say(`${CLICK_ICON}, then press Start reading.`);
   const site = sitePattern(tab.url);
   if (!site) return say('Open a manga page first. Chrome does not allow this one.');
   // Needed to follow the reader across chapters. Nothing slow may come before it, or the click no longer counts.
-  if (!(await allow([site]))) return say(`Without access to ${siteName(site)}, the extension cannot see the manga page.`);
+  // The provider's site was allowed when it was saved, but the reader may have taken that back.
+  if (!(await allow([site, ...reader.baseUrl ? [sitePattern(reader.baseUrl)] : []]))) return say(`Without access to ${siteName(site)}, the extension cannot see the manga page.`);
   reading = newSession({ tabId: tab.id, windowId: tab.windowId });
   render();
   say('Looking for a manga page…');
@@ -644,7 +651,8 @@ $('allowImages').onclick = () => allow(reading.blocked); // permissions.onAdded 
 async function showAccess() {
   const all = await isAllowed(ALL_SITES);
   const { origins = [] } = await chrome.permissions.getAll();
-  const sites = origins.filter((site) => site !== ALL_SITES && siteName(site) !== 'www.youtube.com');
+  const providers = Object.values(readers.configs ?? {}).map(({ baseUrl }) => sitePattern(baseUrl)); // given back with "Forget this provider"
+  const sites = origins.filter((site) => site !== ALL_SITES && siteName(site) !== 'www.youtube.com' && !providers.includes(site));
   $('sites').textContent = all ? 'All sites are allowed.' : sites.length ? `Allowed: ${sites.map(siteName).join(', ')}.` : 'No manga sites are allowed yet.';
   $('allowAll').disabled = all;
   $('removeAccess').disabled = !!reading || (!all && !sites.length);
@@ -686,7 +694,7 @@ async function showFrame(session, { host, site }) {
 }
 $('allowFrame').onclick = () => allow([reading.frameSite]); // permissions.onAdded does the rest
 
-/** Finds the pages in the latest reports. Asks Gemini only when they changed, or when `again` says to retry. */
+/** Finds the pages in the latest reports. Asks for moods only when they changed, or when `again` says to retry. */
 function updatePage(session, again) {
   if (again) { session.source = null; session.again = true; } // possibly a new address
   const { views, closed, waiting } = joinFrames(session.reports, session.source);
@@ -901,17 +909,18 @@ async function readAhead(session) {
   while (session === reading && mode === 'follow' && pagesToRead(session.page, cache, failed).length) {
     await waitForTurn(session);
     if (session !== reading || mode !== 'follow') break;
-    if (!apiKey) {
+    const reader = pageReader();
+    if (!reader.ready) {
       session.problem = 'No Gemini key: pages are not read.';
       showUsage();
-      playWithoutGemini(session.energy);
+      playWithoutPages(session.energy);
       break;
     }
     if (!cache.has(session.page.key)) await lookAgain(session);
     if (session !== reading) break;
     const { page } = session; // the reader may have moved while waiting
     // A page that was scrolled away cannot be photographed. It is reported when it is back.
-    const wanted = pagesToRead(page, cache, failed).filter((target) => target !== page || session.inView);
+    const wanted = pagesToRead(page, cache, failed).filter((target) => target !== page || session.inView).slice(0, reader.maxImages);
     if (!wanted.length) break;
     try {
       const options = listOptions(ready());
@@ -937,8 +946,8 @@ async function readAhead(session) {
         continue;
       }
       session.nextRequest = Date.now() + PAGE_GAP_MS;
-      const { pages, model } = await readPages({
-        images: loaded.map(({ image }) => image), options, apiKey, previousMood: session.mood, direction: page.direction,
+      const { pages, model } = await reader.readPages({
+        images: loaded.map(({ image }) => image), options, previousMood: session.mood, direction: page.direction,
         onRequest: () => { session.requests++; if (session === reading) showUsage(); },
         currentIndex: options.findIndex((option) => sameOption(option, current)),
       });
@@ -952,11 +961,11 @@ async function readAhead(session) {
     } catch (error) {
       if (session === reading) {
         const again = new Date(Date.now() + Math.min(error.retryAfter ?? 0, 600) * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-        session.problem = error.limited ? `Gemini’s free limit is reached. New pages are read again after ${again}.` : '';
+        session.problem = error.limited ? `${pageReader().name}’s ${pageReader().id === 'gemini' ? 'free ' : ''}limit is reached. New pages are read again after ${again}.` : '';
         showUsage();
         if (!session.cache.has(session.page.key)) {
           say(error.limited ? 'The music goes on without reading pages.' : `${error.message} The music goes on.`);
-          if (!error.noAccess) playWithoutGemini(session.energy);
+          if (!error.noAccess) playWithoutPages(session.energy);
         }
       }
       if (!error.noAccess) session.nextRequest = Date.now() + (error.limited ? Math.min(error.retryAfter, 600) * 1000 : PAGE_GAP_MS);
@@ -1018,12 +1027,110 @@ $('keyForm').onsubmit = async (event) => {
   apiKey = $('key').value.trim();
   await chrome.storage.local.set({ apiKey });
   $('key').value = '';
-  $('settings').open = !apiKey;
+  $('settings').open = !apiKey && !pageReader().ready;
   say(apiKey ? 'Key saved.' : 'Key removed.');
+  showReader();
   if (!reading) return showUsage();
   reading.nextRequest = 0; // the limits belong to the key
   reading.wake?.();
   if (reading.page) readAhead(reading);
+};
+
+// --- Who reads the pages ---
+
+/** The form for the provider in the list, and who reads the pages now. The two differ until a new one is saved. */
+function showReader() {
+  const now = pageReader();
+  const id = $('provider').value;
+  const { baseUrl = '', model = '' } = PROVIDERS[id];
+  const config = readers.configs?.[id];
+  $('readerNow').textContent = now.id === 'gemini' ? `Pages are read by Gemini${now.ready ? '' : ', once you add its key'}.`
+    : `Pages are read by ${now.name}, with ${readers.configs[now.id].model}.`;
+  $('ownKey').hidden = id === 'gemini';
+  $('addressField').hidden = id !== 'custom';
+  $('address').value = config?.baseUrl ?? baseUrl;
+  $('model').value = config?.model ?? model;
+  $('readerKey').value = '';
+  $('readerKey').placeholder = config?.apiKey ? 'Saved. Type to replace it' : id === 'custom' ? 'Empty if it needs none' : 'Your own key';
+  $('saveReader').textContent = config ? 'Test and use' : 'Test and save';
+  $('forgetReader').hidden = !config;
+  $('readerProblem').textContent = '';
+  $('pagesGoTo').textContent = now.id === 'gemini' ? 'Google’s Gemini' : now.name === now.site ? now.name : `${now.name} (${now.site})`;
+  $('otherTerms').hidden = now.id === 'gemini';
+}
+
+async function saveReaders(provider, configs) {
+  readers = { provider, configs };
+  await chrome.storage.local.set({ readers });
+  $('provider').value = pageReader().id;
+  showReader();
+  render();
+}
+
+$('provider').onchange = async () => {
+  if ($('provider').value !== 'gemini') return showReader(); // used once it has passed the test
+  await saveReaders('gemini', readers.configs);
+  say('Gemini reads the pages from now on.');
+};
+
+/** A picture of a number, to find out whether a model sees it. */
+async function numberPicture(number) {
+  return toJpeg(320, 160, (context) => {
+    context.fillStyle = '#fff';
+    context.fillRect(0, 0, 320, 160);
+    context.fillStyle = '#000';
+    context.font = 'bold 110px sans-serif';
+    context.textAlign = 'center';
+    context.textBaseline = 'middle';
+    context.fillText(String(number), 160, 84);
+  });
+}
+
+$('readerForm').onsubmit = async (event) => {
+  event.preventDefault();
+  const id = $('provider').value;
+  if (id === 'gemini' || testing || reading) return;
+  const problem = (text) => { $('readerProblem').textContent = text; };
+  const before = readers.configs?.[id];
+  const config = { model: $('model').value.trim() };
+  try {
+    config.baseUrl = cleanAddress($('address').value);
+  } catch (error) { return problem(error.message); }
+  // A saved key only ever goes to the address it was saved for.
+  config.apiKey = $('readerKey').value.trim() || (before?.baseUrl === config.baseUrl ? before.apiKey : '');
+  if (!config.model) return problem('Write the name of a model that sees images.');
+  if (!config.apiKey && id !== 'custom') return problem('Add your API key.');
+  const site = sitePattern(config.baseUrl);
+  problem('');
+  testing = true;
+  render();
+  try {
+    // Nothing slow may come before this, or the click no longer counts.
+    if (!(await allow([site]))) return problem(`Without access to ${siteName(site)}, the extension cannot send it pages.`);
+    $('saveReader').textContent = 'Testing…';
+    const number = 100 + Math.floor(Math.random() * 900);
+    await chooseReader({ provider: id, configs: { [id]: config } }).checkVision({ image: await numberPicture(number), number });
+    testing = false;
+    await saveReaders(id, { ...readers.configs, [id]: config });
+    say(`The test worked. ${pageReader().name} reads the pages from now on.`);
+  } catch (error) {
+    problem(`${error.message} Nothing was changed.`);
+  } finally {
+    testing = false;
+    $('saveReader').textContent = readers.configs?.[id] ? 'Test and use' : 'Test and save';
+    render();
+  }
+};
+
+$('forgetReader').onclick = async () => {
+  const id = $('provider').value;
+  const { [id]: forgotten, ...configs } = readers.configs;
+  const { name } = chooseReader({ provider: id, configs: readers.configs });
+  await saveReaders(readers.provider === id ? 'gemini' : readers.provider, configs);
+  const site = sitePattern(forgotten.baseUrl);
+  const shared = Object.values(configs).some(({ baseUrl }) => sitePattern(baseUrl) === site);
+  if (!shared) await chrome.permissions.remove({ origins: [site] }).catch(() => {}); // refused while all sites are allowed
+  say(`${name} and its key are forgotten.${pageReader().ready ? ` ${pageReader().name} reads the pages.` : ''}`);
 };
 
 document.body.classList.toggle('inWindow', inWindow);
@@ -1045,14 +1152,19 @@ if (moved) {
 }
 if (!inWindow) reportState();
 await chrome.storage.local.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' }); // keep the key away from web pages
-({ apiKey = '', queue = [], songs = {}, noticeSeen = false, layout = 'auto' } = await chrome.storage.local.get(['apiKey', 'queue', 'songs', 'noticeSeen', 'layout']));
+let noticeSeen; // saved when Gemini was the only provider
+({ apiKey = '', readers = {}, queue = [], songs = {}, noticeSeen, agreed = noticeSeen ? [PROVIDERS.gemini.site] : [], layout = 'auto' }
+  = await chrome.storage.local.get(['apiKey', 'readers', 'queue', 'songs', 'noticeSeen', 'agreed', 'layout']));
 if (!LAYOUTS.includes(layout)) layout = 'auto';
 $('layout').value = layout;
 const { volume = 70 } = await chrome.storage.local.get('volume');
 $('volume').value = player.volume = player.level = volume;
 showVolume();
 for (const song of Object.values(songs)) delete song.progress; // left over from an interruption
-$('settings').open = !apiKey;
+$('settings').open = !pageReader().ready;
+for (const [id, { label }] of Object.entries(PROVIDERS)) $('provider').append(el('option', { value: id, textContent: label }));
+$('provider').value = pageReader().id;
+showReader();
 render();
 try {
   await player.open($('player'));
