@@ -24,7 +24,7 @@ You can play any part by hand. If Gemini got a part wrong, open the song and pre
 
 ## Install
 
-You need Chrome 116 or newer, and a free [Gemini API key](https://aistudio.google.com/apikey).
+You need Chrome 116 or newer, and a free [Gemini API key](https://aistudio.google.com/apikey). Another AI can [read the pages](#other-ai-providers) instead.
 
 1. Download this repository (**Code → Download ZIP**) and unzip it.
 2. Open `chrome://extensions` and turn on **Developer mode**.
@@ -43,7 +43,27 @@ To stop, press **Stop the music** in the player window, or close it. Click the e
 
 If your browser is full screen, the player window may open in a space of its own.
 
-## Saving Gemini requests
+## Other AI providers
+
+The extension uses AI for two jobs:
+
+| Job | Who can do it |
+|---|---|
+| Analyzing songs | Only Gemini, because it can open a YouTube link and listen. Or skip this: **Import** a JSON file of songs that were analyzed before |
+| Reading pages | Gemini, or any provider with an OpenAI-compatible API and a model that **sees images** |
+
+With imported songs and another provider, you don't need a Gemini key.
+
+To change who reads the pages, open **Page reading** in the panel, choose a provider, add your key and press **Test and save**. Chrome asks for access to the provider's site. The test sends one small made-up picture with a number in it, and refuses a model that can't read it.
+
+- **OpenAI, DeepSeek, OpenRouter and Groq** are in the list, each with a suggested model. Models come and go, so you can type another one. Text-only models, such as `deepseek-v4-pro`, don't work.
+- **Other (OpenAI-compatible)** takes any address that starts with `https://`. For a server on your own computer, `http://localhost` is fine too, but it must accept requests from a Chrome extension. I haven't tested any local server.
+
+**This can cost money.** You use your own key, and the provider may charge you for every page. A ChatGPT subscription doesn't include API use. Some providers have free quotas, often small ones, and they can change at any time. Check your provider's prices and limits first, and set a spending limit if it has one.
+
+If the provider fails or its limit is reached, the music goes on without reading pages. Your pages are never sent to a different provider than the one you chose.
+
+## Saving requests
 
 While you read, the panel shows how many requests this session has sent, how many pages were already known, and which model answered. Under **Music** you can stop sending pages:
 
@@ -51,7 +71,7 @@ While you read, the panel shows how many requests this session has sent, how man
 - **Keep this music, read nothing** stays with the part that is playing.
 - **Always calm**, **Always tense** or **Always intense** plays the closest part you have.
 
-The music doesn't stop when Gemini can't help. Without a key, or when the free limits are used up, the panel says so and keeps playing parts of the songs you've already analyzed.
+The music doesn't stop when the AI can't help. Without a key, or when the limits are used up, the panel says so and keeps playing parts of the songs you've already analyzed.
 
 The panel also shows what the player is doing: fading, waiting for an ad or loading, cooling down before the next change, or stalled. If it's stalled, press **Try again**.
 
@@ -81,10 +101,10 @@ Pages can be in any language. The mood shown in the panel is always in English.
 
 ## Privacy
 
-- Your Gemini key and your song parts stay in your browser's extension storage (not encrypted), and the key is sent only to Google.
-- While you read, pictures of the manga page in view and the next 3 are sent to Gemini. On the free tier, Google may use them to improve its products.
+- Your keys and your song parts stay in your browser's extension storage (not encrypted). Each key is sent only to its own provider.
+- While you read, pictures of the manga page in view and the next 3 are sent to Gemini, or to the provider you chose under **Page reading**, with your songs' titles and the feelings of their parts. What another provider keeps is up to its own terms. On Gemini's free tier, Google may use them to improve its products.
 - To analyze a song, its YouTube link is sent to Gemini. The player is YouTube's own, so YouTube sees what you play.
-- The panel shows all this before anything is sent for the first time.
+- The panel shows all this before anything is sent for the first time, and again when you choose a new provider.
 - Under **Saved data** you can delete the saved song parts. Page pictures are never saved, and the answers about them are forgotten when you stop reading.
 - No analytics, no server of ours: everything runs in your browser.
 
@@ -95,6 +115,7 @@ When you install it, Chrome only mentions www.youtube.com, which the player need
 - **The manga site you're on**, when you press **Start reading**, to see which page is in view and follow you across chapters.
 - **The site of the frame the reader is in**, if the pages are inside a frame from another site. The panel asks only when a large frame seems to hold the reader.
 - **The site its images come from**, if that's a different one. This is only for reading ahead. Without it, pages are read one at a time.
+- **Your AI provider's site**, if you choose one other than Gemini. **Forget this provider** takes it back.
 - **All sites**, only if you choose **Allow all sites**. It saves you the questions, and the click on the icon.
 
 Clicking the extension's icon gives it access to that one tab, until you go to another site. Chrome needs that click before the extension can take a picture of the page.
@@ -105,11 +126,11 @@ Clicking the extension's icon gives it access to that one tab, until you go to a
 
 **Does it include music or manga?** No. Music plays through YouTube's official player, and manga stays on the site you read it on.
 
-**Can I use my own AI, or Spotify?** Not yet. Spotify's developer rules don't allow this kind of use. Local AI is an idea for later.
+**Can I use my own AI, or Spotify?** For reading pages, yes: see [Other AI providers](#other-ai-providers). Spotify's developer rules don't allow this kind of use.
 
 ## Ideas for later
 
-Firefox support, more manga sites, sharing song parts with other readers, and running page reading on a local AI. These are ideas, not promises. Tell us which one matters to you in an [issue](../../issues).
+Firefox support, more manga sites, sharing song parts with other readers, and testing page reading with a local AI. These are ideas, not promises. Tell us which one matters to you in an [issue](../../issues).
 
 ## Contributing
 

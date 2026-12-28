@@ -30,12 +30,14 @@ To try the extension, open `chrome://extensions`, turn on **Developer mode**, cl
 | `extension/lib/layout.js` | Works out which page is in view and which come next |
 | `extension/lib/director.js` | The rules for when the music changes (plain code, easy to test) |
 | `extension/lib/gemini.js` | Calls to Gemini: analyzing songs and reading pages |
+| `extension/lib/pages.js` | The question about manga pages and the checks on the answer, for every AI |
+| `extension/lib/providers/` | The AI providers that can read pages, and the calls to those that copy OpenAI's API |
 | `extension/lib/handover.js` | What moves between the panel and the player window |
 | `extension/lib/access.js` | Works out which sites to ask access for |
 | `extension/lib/parts.js` | Checks song parts, and handles import and export |
 | `src/`, `public/` | The one-video test page |
 | `test/` | The tests. GitHub runs them on every pull request |
-| `testing/` | Stand-ins for Chrome, YouTube, Gemini and a manga page, used by the tests |
+| `testing/` | Stand-ins for Chrome, YouTube, the AI providers and a manga page, used by the tests |
 
 Tests for the panel, the player and the watcher look at what the reader hears and sees, not at how the code does it. A test marked `todo` describes a known bug: it may fail until the bug is fixed. Remove the mark when you fix it.
 

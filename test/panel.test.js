@@ -22,9 +22,10 @@ const COOLDOWN = 15_000;
 
 afterEach(() => mock.timers.reset());
 
-/** The panel, following a manga with these pages, with page 1 in view and its music playing. */
+/** The panel, following a manga with these pages, with page 1 in view and its music playing. `from`: what was saved. */
 async function startReading(...answers) {
-  const panel = await openPanel(saved);
+  const { from = saved } = answers[0].from ? answers.shift() : {};
+  const panel = await openPanel(from);
   answers.forEach((answer, i) => { panel.gemini.pages[`page-${i + 1}`] = answer; });
   panel.allow('https://img.example/*');
   const turnTo = (number) => panel.showPage(number, { count: answers.length });
@@ -349,3 +350,116 @@ for (const [how, stop] of [
     assert.equal(panel.gemini.asked.length, 1);
   });
 }
+
+// --- Other AI providers ---
+
+const AI = 'https://ai.example/v1';
+const readers = (provider, config) => ({ provider, configs: { [provider]: { baseUrl: AI, model: 'sees', apiKey: 'other-key', ...config } } });
+const withProvider = { ...library, readers: readers('custom'), agreed: ['ai.example'] }; // and no Gemini key
+
+async function fillReader(panel, provider, values) {
+  panel.choose('provider', provider);
+  for (const [id, value] of Object.entries(values)) panel.$(id).value = value;
+  panel.$('readerForm').requestSubmit();
+  await advance(1_000);
+}
+
+test('imported songs and another provider need no Gemini key', async () => {
+  const panel = await startReading({ from: withProvider }, quiet, fight);
+  assert.deepEqual(panel.provider.asked, [{ url: `${AI}/chat/completions`, key: 'Bearer other-key', model: 'sees', names: ['page-1', 'page-2'] }]);
+  assert.deepEqual(panel.gemini.asked, []);
+  assert.equal(panel.shown, 'quiet morning');
+  assert.match(panel.$('usage').textContent, /^1 request to ai\.example/);
+  panel.turnTo(2);
+  await advance(COOLDOWN + CHANGED);
+  assert.equal(panel.shown, 'open battle');
+});
+
+test('a provider is used after its test, and asks for agreement of its own', async () => {
+  const panel = await openPanel(saved);
+  await fillReader(panel, 'custom', { address: `${AI}/chat/completions/`, model: 'sees', readerKey: 'other-key' });
+  assert.equal(panel.provider.tested, 1);
+  assert.deepEqual(panel.store.readers, readers('custom'));
+  assert.ok(panel.allowed.has('https://ai.example/*'));
+  assert.match(panel.$('readerNow').textContent, /ai\.example, with sees/);
+  assert.equal(panel.$('readerKey').value, '');
+  assert.doesNotMatch(panel.$('sites').textContent, /ai\.example/, 'it is not a manga site');
+  panel.$('read').click();
+  await advance(1_000);
+  assert.deepEqual(panel.injected, []);
+  assert.equal(panel.$('agree').hidden, false);
+  assert.match(panel.$('privacy').textContent, /go to ai\.example/);
+  panel.$('agreed').click();
+  await advance(1_000);
+  assert.deepEqual(panel.injected, [TAB]);
+  assert.equal(panel.$('readerFields').disabled, true, 'the provider stays the same while reading');
+});
+
+test('refuses a provider that cannot be used, and changes nothing', async () => {
+  const good = { address: AI, model: 'blind', readerKey: 'other-key' };
+  for (const [values, problem, setUp = () => {}] of [
+    [good, /cannot see pictures/, (panel) => { panel.provider.seesImages = false; }],
+    [good, /Without access to ai\.example/, (panel) => { panel.access.granted = false; }],
+    [{ ...good, address: 'http://ai.example/v1' }, /https/],
+    [{ ...good, model: ' ' }, /name of a model/],
+  ]) {
+    const panel = await openPanel(saved);
+    setUp(panel);
+    await fillReader(panel, 'custom', values);
+    assert.match(panel.$('readerProblem').textContent, problem);
+    assert.equal(panel.store.readers, undefined);
+    assert.match(panel.$('readerNow').textContent, /Gemini/);
+    assert.equal(panel.$('read').disabled, false);
+  }
+});
+
+test('a known provider needs a key, and has an address and a model filled in', async () => {
+  const panel = await openPanel(saved);
+  await fillReader(panel, 'openai', {});
+  assert.match(panel.$('readerProblem').textContent, /API key/);
+  assert.equal(panel.$('addressField').hidden, true);
+  await fillReader(panel, 'openai', { readerKey: 'k' });
+  assert.equal(panel.store.readers.configs.openai.baseUrl, 'https://api.openai.com/v1');
+  assert.ok(panel.store.readers.configs.openai.model);
+});
+
+test('never sends a saved key to a new address', async () => {
+  const panel = await openPanel(withProvider);
+  await fillReader(panel, 'custom', { model: 'sees too' });
+  assert.equal(panel.store.readers.configs.custom.apiKey, 'other-key');
+  await fillReader(panel, 'custom', { address: 'https://elsewhere.example/v1' });
+  assert.equal(panel.store.readers.configs.custom.apiKey, '');
+});
+
+test('goes back to Gemini, and forgets a provider with its key and access', async () => {
+  const panel = await openPanel({ ...withProvider, apiKey: 'key' });
+  panel.allow('https://ai.example/*');
+  panel.choose('provider', 'gemini');
+  await advance(100);
+  assert.equal(panel.store.readers.provider, 'gemini');
+  assert.match(panel.$('readerNow').textContent, /Gemini/);
+  panel.choose('provider', 'custom');
+  panel.$('forgetReader').click();
+  await advance(100);
+  assert.deepEqual(panel.store.readers.configs, {});
+  assert.ok(!panel.allowed.has('https://ai.example/*'));
+});
+
+test('sends a provider no more pictures than it takes, starting with the page in view', async () => {
+  const from = { ...library, readers: readers('groq'), agreed: ['ai.example'] };
+  const panel = await startReading({ from }, quiet, quiet, quiet, quiet);
+  panel.turnTo(3);
+  await advance(COOLDOWN);
+  assert.deepEqual(panel.provider.asked.map(({ names }) => names), [['page-1', 'page-2', 'page-3'], ['page-4']]);
+});
+
+test('at the limit of another provider the music goes on, and nothing goes to Gemini', async () => {
+  const panel = await startReading({ from: { ...withProvider, apiKey: 'key', readers: readers('custom', { model: 'limited' }) } }, quiet);
+  panel.provider.limited = true;
+  panel.gemini.pages['page-2'] = fight;
+  panel.showPage(2);
+  await advance(COOLDOWN);
+  assert.equal(panel.youtube.heard, CALM);
+  assert.match(panel.$('usage').textContent, /ai\.example’s limit is reached/);
+  assert.deepEqual(panel.gemini.asked, []);
+});

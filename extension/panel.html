@@ -73,15 +73,38 @@
       <input id="key" type="password" aria-label="Gemini API key" placeholder="Gemini API key" autocomplete="off">
       <button>Save</button>
     </form>
-    <p>Kept in this browser, not encrypted, and sent only to Google.</p>
+    <p>Gemini analyzes the songs, and reads the pages unless you choose another provider below. The key is kept in this browser, not encrypted, and sent only to Google.</p>
+  </details>
+  <details id="reader" class="settings">
+    <summary>Page reading</summary>
+    <p id="readerNow" role="status"></p>
+    <form id="readerForm">
+      <fieldset id="readerFields">
+        <label>Provider <select id="provider"></select></label>
+        <div id="ownKey" hidden>
+          <label id="addressField">Address <input id="address" type="url" placeholder="https://api.example.com/v1" autocomplete="off" spellcheck="false"></label>
+          <label>Model <input id="model" placeholder="A model that sees images" autocomplete="off" spellcheck="false"></label>
+          <label>API key <input id="readerKey" type="password" autocomplete="off"></label>
+          <div class="actions">
+            <button id="saveReader">Test and save</button>
+            <button id="forgetReader" type="button">Forget this provider</button>
+          </div>
+          <p id="readerProblem" class="problem" role="alert"></p>
+          <p>The test sends one small made-up picture, to check that the model can see images.</p>
+          <p>You use your own key, and the provider may charge you for every page. Free quotas are set by the provider and can change, so check its prices and limits first.</p>
+          <p>The key is kept in this browser, not encrypted, and sent only to this provider.</p>
+        </div>
+      </fieldset>
+    </form>
   </details>
   <details id="privacy" class="settings">
     <summary>What leaves this browser</summary>
     <ul>
-      <li><b>Manga pages:</b> while you read, small pictures of the page in view and up to 3 upcoming pages go to Google’s Gemini, using your key.</li>
+      <li><b>Manga pages:</b> while you read, small pictures of the page in view and up to 3 upcoming pages go to <span id="pagesGoTo">Google’s Gemini</span>, using your key. Your songs’ titles and the feelings of their parts go along.</li>
       <li><b>Songs:</b> to analyze a song, its YouTube link goes to Gemini.</li>
       <li><b>YouTube:</b> the player at the top is YouTube’s own, so YouTube sees what you play.</li>
       <li><b>Google’s free tier:</b> Google may use what is sent to improve its products.</li>
+      <li id="otherTerms" hidden><b>Other providers:</b> what they keep, and what they use it for, is up to their own terms.</li>
       <li><b>Nobody else:</b> this extension has no server and no analytics. Songs and settings stay in this browser.</li>
     </ul>
     <div id="agree" class="actions" hidden><button id="agreed">OK, continue</button></div>
