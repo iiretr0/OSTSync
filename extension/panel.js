@@ -483,7 +483,7 @@ async function analyze(ids) {
 $('export').onclick = () => {
   const analyzed = queue.map((id) => songs[id]).filter((song) => song?.parts); // skipped songs too
   const blob = new Blob([JSON.stringify(analyzed, null, 2)], { type: 'application/json' });
-  const link = Object.assign(document.createElement('a'), { href: URL.createObjectURL(blob), download: 'manga-music-songs.json' });
+  const link = Object.assign(document.createElement('a'), { href: URL.createObjectURL(blob), download: 'ostsync-songs.json' });
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href), 1000);
 };
@@ -549,7 +549,7 @@ const inject = (tabId, frameId = 0) => chrome.scripting.executeScript({ target: 
 async function injectFrames({ tabId, reports }) {
   const frames = await chrome.scripting.executeScript({
     target: { tabId, allFrames: true }, injectImmediately: true, // do not wait for ads that never finish loading
-    func: () => ({ watched: !!window.mangaMusicStop, large: innerWidth >= 200 && innerHeight >= 200 }),
+    func: () => ({ watched: !!window.ostSyncStop, large: innerWidth >= 200 && innerHeight >= 200 }),
   }).catch(() => []);
   for (const { frameId, result } of frames) {
     // A watcher that has not reported to this panel was left by an earlier one.
@@ -600,7 +600,7 @@ async function stopReading(message) {
   $('blocked').hidden = $('frame').hidden = true;
   render();
   say(message);
-  chrome.scripting.executeScript({ target: { tabId, allFrames: true }, injectImmediately: true, func: () => window.mangaMusicStop?.() }).catch(() => {});
+  chrome.scripting.executeScript({ target: { tabId, allFrames: true }, injectImmediately: true, func: () => window.ostSyncStop?.() }).catch(() => {});
   if (inWindow) return closeWindow();
   await player.stop();
 }

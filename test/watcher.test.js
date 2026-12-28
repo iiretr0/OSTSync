@@ -205,7 +205,7 @@ test('is quiet after it is stopped, also about a movement just before', async ()
   const manga = await openStrip();
   const before = manga.views.length;
   manga.scrollTo(1);
-  manga.window.mangaMusicStop();
+  manga.window.ostSyncStop();
   await advance(SETTLED);
   manga.scrollTo(2);
   manga.addImage({ src: url(9), screen: 2 });

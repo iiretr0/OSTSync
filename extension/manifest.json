@@ -1,6 +1,6 @@
 {
   "manifest_version": 3,
-  "name": "Manga Music Director",
+  "name": "OSTSync",
   "version": "0.2.0",
   "description": "Plays the right part of your YouTube playlist for the manga page you are reading.",
   "minimum_chrome_version": "116",
@@ -9,5 +9,5 @@
   "optional_host_permissions": ["<all_urls>"],
   "background": { "service_worker": "background.js", "type": "module" },
   "side_panel": { "default_path": "panel.html" },
-  "action": { "default_title": "Open Manga Music Director" }
+  "action": { "default_title": "Open OSTSync" }
 }
