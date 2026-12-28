@@ -3,7 +3,10 @@
 const YOUTUBE = 'https://www.youtube.com';
 const PLAYING = 1;
 const ENDED = 0;
-const FADE_MS = 800;
+const FADE_OUT_MS = 2_000; // before another part
+const FADE_IN_MS = 2_500;
+const STOP_MS = 800;       // when the reader stops the music, it should not linger
+const STEP_MS = 50;
 const PAUSED = 2;
 const CUED = 5; // loaded, waiting for a click on play
 const FROZEN_MS = 2_000;  // the song stands still: an ad, or loading
@@ -33,6 +36,7 @@ export class Player {
   onState = () => {};
   #movedAt = 0;   // when the song's time last changed
   #lastTime = -1;
+  #outMs = FADE_OUT_MS; // how long the part that plays takes to fade out
 
   async open(container) {
     // YouTube requires a Referer, and Chrome sends none from extension pages.
@@ -125,26 +129,39 @@ export class Player {
 
   #level(volume) { this.level = volume; this.#command('setVolume', volume); }
 
-  /** `target` gives the volume to reach. It is asked at each step, because the reader may move the slider meanwhile. */
-  async #fade(target, run) {
-    const from = this.level;
+  /** Calls `step` with 0 to 1 for as long as the fade takes, unless another action replaces it. */
+  async #fade(ms, run, step) {
     // By the clock, not by counting steps: Chrome slows timers down in a window that is covered.
     const began = Date.now();
     for (let done = 0; done < 1 && run === this.run;) {
-      done = Math.min(1, (Date.now() - began) / FADE_MS);
-      this.#level(Math.round(from + (target() - from) * done));
-      await wait(FADE_MS / 12); // also after the last step, so that the player has heard it
+      done = Math.min(1, (Date.now() - began) / ms);
+      this.#level(Math.round(step(done)));
+      await wait(STEP_MS); // also after the last step, so that the player has heard it
     }
   }
+
+  // The volume follows a square, because the ear hears an even change of volume as nothing at first and a drop at the end.
+
+  /** From the volume right now. A fade that was already under way goes on instead of taking its full time again. */
+  #fadeOut(ms, run) {
+    const from = this.level;
+    const left = Math.sqrt(Math.min(1, from / (this.volume || 1)));
+    return this.#fade(Math.max(STEP_MS, ms * left), run, (done) => from * (1 - done) ** 2);
+  }
+
+  /** The volume to reach is read at each step, because the reader may move the slider meanwhile. */
+  #fadeIn(ms, run) { return this.#fade(ms, run, (done) => this.volume * done ** 2); }
 
   /** Fades out, moves to the part, waits out ads and buffering, fades in. False if replaced. */
   async play(option, start = option.part.start) {
     const run = this.#reset();
     if (this.playing) {
       this.#setState('fading');
-      await this.#fade(() => 0, run);
+      await this.#fadeOut(this.#outMs, run);
     }
     if (run !== this.run) return false;
+    const third = (option.part.end - start) * 1000 / 3; // a short part must not be all fades
+    this.#outMs = Math.min(FADE_OUT_MS, third);
     this.#setState('waiting');
     const asked = Date.now();
     this.#level(0);
@@ -171,7 +188,7 @@ export class Player {
     }
     if (run !== this.run) return false;
     this.#setState('fading');
-    await this.#fade(() => this.volume, run);
+    await this.#fadeIn(Math.min(FADE_IN_MS, third), run);
     if (run !== this.run) return false;
     if (this.level !== this.volume) this.#level(this.volume); // moved after the last step
     this.#movedAt = Date.now();
@@ -186,13 +203,14 @@ export class Player {
     this.#command('cueVideoById', option.videoId, start);
     this.#level(this.volume);
     this.info.playerState = CUED;
+    this.#outMs = Math.min(FADE_OUT_MS, (option.part.end - start) * 1000 / 3);
     this.#setActive(option);
     this.#setState('paused');
   }
 
   async stop() {
     const run = this.#reset();
-    if (this.playing) await this.#fade(() => 0, run);
+    if (this.playing) await this.#fadeOut(STOP_MS, run);
     if (run !== this.run) return;
     this.#command('pauseVideo');
     this.#level(this.volume);
@@ -211,7 +229,7 @@ export class Player {
   #watchEnd() {
     const option = this.active;
     this.#watchState();
-    const nearEnd = this.playing && this.info.currentTime >= option.part.end - FADE_MS / 1000 - 0.5;
+    const nearEnd = this.playing && this.info.currentTime >= option.part.end - this.#outMs / 1000 - 0.5;
     if (!nearEnd && this.info.playerState !== ENDED) return;
     this.#setActive(null);
     this.onEnd(option);
