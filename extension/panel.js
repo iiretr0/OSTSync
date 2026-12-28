@@ -1,5 +1,5 @@
 import { ALL_SITES, imageSites, siteName, sitePattern } from './lib/access.js';
-import { MIN_PLAY_SECONDS, MOODS, afterEnd, closestPart, cooldownLeft, listOptions, pagesToRead, playableChoice, sameOption } from './lib/director.js';
+import { DEFAULT_COOLDOWN, MOODS, afterEnd, closestPart, cooldownLeft, listOptions, pagesToRead, playableChoice, readCooldown, sameOption } from './lib/director.js';
 import { chooseSource, joinFrames } from './lib/frames.js';
 import { MODELS, analyzeWithGemini } from './lib/gemini.js';
 import { packState } from './lib/handover.js';
@@ -32,6 +32,7 @@ let mode = 'follow'; // 'follow' the story, 'keep' this music, or one of MOODS. 
 let failedOption = null; // what YouTube did not start
 let editing = null; // { id, draft }: the song whose parts are being edited
 let layout = 'auto'; // one of LAYOUTS
+let cooldown = DEFAULT_COOLDOWN; // seconds that music plays before a small change of mood may replace it
 let moved = null; // what the other page handed over, until it plays here
 let agreed = []; // the sites of the AI providers that the reader has agreed to send something to
 let afterNotice = null; // what to do once they have
@@ -347,7 +348,7 @@ function playWithoutPages(energy) {
 const STATES = { fading: 'Fading', waiting: 'Waiting for an ad or loading', stalled: 'Stalled', paused: 'Paused in the player' };
 
 function showState() {
-  const left = reading && mode === 'follow' && current ? Math.ceil(MIN_PLAY_SECONDS - (Date.now() - since) / 1000) : 0;
+  const left = reading && mode === 'follow' && current ? Math.ceil(cooldown - (Date.now() - since) / 1000) : 0;
   const cooling = left > 0 ? `Cooling down ${left}s${reading.changing ? ', then the music changes' : ''}` : '';
   const text = STATES[player.state] ?? (player.state === 'playing' ? cooling : '');
   if ($('state').textContent !== text) $('state').textContent = text;
@@ -739,6 +740,13 @@ function updatePage(session, again) {
   readAhead(session);
 }
 
+$('cooldown').onchange = () => {
+  cooldown = readCooldown($('cooldown').value) ?? cooldown;
+  $('cooldown').value = cooldown;
+  chrome.storage.local.set({ cooldown });
+  showState();
+  if (reading?.page) applyPage(reading); // a change that is waiting follows the new cooldown
+};
 $('layout').onchange = () => {
   layout = $('layout').value;
   chrome.storage.local.set({ layout });
@@ -886,7 +894,7 @@ function applyPage(session) {
   clearTimeout(session.timer);
   session.changing = false;
   if (!option) return;
-  const left = sameOption(option, current) ? 0 : cooldownLeft(current, option, (Date.now() - since) / 1000);
+  const left = sameOption(option, current) ? 0 : cooldownLeft(current, option, (Date.now() - since) / 1000, cooldown);
   if (left > 0) { // the page may still be in view when the music may change
     session.changing = true;
     session.timer = setTimeout(() => { if (session === reading) applyPage(session); }, left * 1000 + 50);
@@ -1157,6 +1165,8 @@ let noticeSeen; // saved when Gemini was the only provider
   = await chrome.storage.local.get(['apiKey', 'readers', 'queue', 'songs', 'noticeSeen', 'agreed', 'layout']));
 if (!LAYOUTS.includes(layout)) layout = 'auto';
 $('layout').value = layout;
+cooldown = readCooldown((await chrome.storage.local.get('cooldown')).cooldown) ?? DEFAULT_COOLDOWN;
+$('cooldown').value = cooldown;
 const { volume = 70 } = await chrome.storage.local.get('volume');
 $('volume').value = player.volume = player.level = volume;
 showVolume();
