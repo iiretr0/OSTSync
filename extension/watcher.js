@@ -32,7 +32,7 @@
     for (const root of roots) {
       for (const el of root.querySelectorAll('*')) {
         if (!el.localName.includes('-')) continue;
-        const shadow = chrome.dom?.openOrClosedShadowRoot(el) ?? el.shadowRoot;
+        const shadow = chrome.dom?.openOrClosedShadowRoot(el) ?? el.openOrClosedShadowRoot ?? el.shadowRoot;
         if (!shadow) continue;
         roots.push(shadow);
         if (!shadows.has(shadow)) { shadows.add(shadow); listen(shadow); }

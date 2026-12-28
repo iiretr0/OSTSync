@@ -19,6 +19,7 @@ const say = (text) => { $('status').textContent = text; };
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const inWindow = location.search === '?window'; // the small player window that opens when the panel closes
+const ownWindow = location.search === '?own'; // the whole panel in a window, in a browser without a side panel
 const player = new Player();
 let apiKey = ''; // for Gemini
 let readers = {}; // { provider, configs }: who reads the pages, and what was saved for each provider but Gemini
@@ -481,6 +482,14 @@ function render() {
   fillList($('songs'), folders.map(folderRow));
 }
 
+let held = null; // what plays after the next click: [option, from]
+
+/** Firefox plays sound only after a click on the page, and a panel or window that just opened had none. */
+const needsClick = () => location.protocol === 'moz-extension:' && !navigator.userActivation?.hasBeenActive;
+addEventListener('click', () => { // before the button that was clicked, so that it can still choose something else
+  if (held) playOption(...held);
+}, true);
+
 async function playOption(option, from) {
   const looping = sameOption(option, current); // the cooldown counts from when this music was new
   const before = current;
@@ -489,6 +498,11 @@ async function playOption(option, from) {
   failedOption = null;
   if (!looping) since = Date.now();
   render();
+  held = needsClick() ? [option, from] : null;
+  if (held) {
+    player.cue(option, from ?? option.part.start);
+    return say('Click here to go on with the music. Firefox plays sound only after a click.');
+  }
   say(`Next: ${option.part.feeling}.`);
   try {
     if (await player.play(option, from)) {
@@ -708,13 +722,16 @@ askFirst($('clear'), 'Clear', 'Clear all folders? Click again', async () => {
 
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
+/** Firefox cannot always tell, and then the size of the text is close enough. */
+const savedSize = () => chrome.storage.local.getBytesInUse?.('songs') ?? new Blob([JSON.stringify(songs)]).size;
+
 async function showSaved() {
   const { analyzed, unlisted } = countSaved(songs, queue);
   const pages = reading?.cache.size ?? 0;
   $('answers').textContent = `Page answers: ${pages}. They are forgotten when you stop reading. Page pictures are never saved.`;
   $('deleteSongs').disabled = !analyzed || analyzing || !!reading;
   $('forgetPages').disabled = !pages;
-  const size = sizeText(await chrome.storage.local.getBytesInUse('songs'));
+  const size = sizeText(await savedSize());
   $('saved').textContent = analyzed ? `${plural(analyzed, 'analyzed song')}, ${size}${unlisted ? `. ${unlisted} not in your list` : ''}.` : 'No analyzed songs are saved.';
 }
 
@@ -745,7 +762,7 @@ $('forgetPages').onclick = () => {
 
 // --- Reading ---
 
-const CLICK_ICON = 'Click this extension’s icon in Chrome’s toolbar while the manga tab is open';
+const CLICK_ICON = 'Click this extension’s icon in the browser’s toolbar while the manga tab is open';
 const inject = (tabId, frameId = 0) => chrome.scripting.executeScript({ target: { tabId, frameIds: [frameId] }, files: ['watcher.js'] });
 
 /** Starts watchers in the frames that have none. Chrome leaves out frames from sites without access. */
@@ -768,6 +785,23 @@ const newSession = (values) => ({
   ...values, cache: new Map(values.cache),
 });
 
+let openTab = null; // the tab that Start reading follows
+
+/**
+ * Keeps `openTab` up to date. Looking it up after the click is too late: Firefox then no longer asks for access.
+ * When the panel is a window itself, the manga is in the browser window that was used last.
+ */
+async function findTab() {
+  const where = ownWindow ? { windowId: (await chrome.windows.getLastFocused({ windowTypes: ['normal'] })).id } : { currentWindow: true };
+  [openTab = null] = await chrome.tabs.query({ active: true, ...where });
+}
+const refreshTab = () => findTab().catch(() => { openTab = null; }); // no window is open
+if (!inWindow) {
+  chrome.tabs.onActivated.addListener(refreshTab);
+  chrome.tabs.onUpdated.addListener((tabId, change) => { if (change.status || change.url) refreshTab(); });
+  if (ownWindow) chrome.windows.onFocusChanged.addListener(refreshTab);
+}
+
 $('read').onclick = async () => {
   if (inWindow && !reading) return closeWindow();
   if (reading) return stopReading('Stopped.');
@@ -779,21 +813,22 @@ $('read').onclick = async () => {
     return playWithoutPages();
   }
   if (needsNotice(reader, $('read').onclick)) return;
-  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-  // Chrome tells the address only after a click on the icon in that tab, or when the site is already allowed.
+  const tab = openTab;
+  // Browsers tell the address only after a click on the icon in that tab, or when the site is already allowed.
   if (!tab?.url) return say(`${CLICK_ICON}, then press Start reading.`);
   const site = sitePattern(tab.url);
-  if (!site) return say('Open a manga page first. Chrome does not allow this one.');
+  if (!site) return say('Open a manga page first. The browser does not allow this one.');
   // Needed to follow the reader across chapters. Nothing slow may come before it, or the click no longer counts.
   // The provider's site was allowed when it was saved, but the reader may have taken that back.
   if (!(await allow([site, ...reader.baseUrl ? [sitePattern(reader.baseUrl)] : []]))) return say(`Without access to ${siteName(site)}, the extension cannot see the manga page.`);
   reading = newSession({ tabId: tab.id, windowId: tab.windowId });
   render();
   say('Looking for a manga page…');
-  try { await inject(tab.id); } catch { stopReading('Chrome does not allow this page. Open a manga page and try again.'); }
+  try { await inject(tab.id); } catch { stopReading('The browser does not allow this page. Open a manga page and try again.'); }
 };
 
 async function stopReading(message) {
+  held = null;
   const { tabId } = reading;
   reading.wake?.();
   clearTimeout(reading.timer);
@@ -823,7 +858,7 @@ async function follow(session, early = false) {
   } catch {
     if (early) return; // tried again when it is complete
     session.lost = true;
-    if (session === reading) say(`Paused: no access to this page. To read here, click this extension’s icon in Chrome’s toolbar.`);
+    if (session === reading) say(`Paused: no access to this page. To read here, click this extension’s icon in the browser’s toolbar.`);
   }
 }
 
@@ -859,10 +894,10 @@ async function showAccess() {
 $('allowAll').onclick = () => allow([ALL_SITES]);
 $('removeAccess').onclick = async () => {
   const removed = await chrome.permissions.remove({ origins: await showAccess() });
-  say(removed ? 'Site access removed.' : 'Chrome did not remove the access.');
+  say(removed ? 'Site access removed.' : 'The browser did not remove the access.');
 };
-chrome.permissions.onAdded.addListener(() => { showAccess(); if (reading) resume(reading); });
-chrome.permissions.onRemoved.addListener(showAccess);
+chrome.permissions.onAdded.addListener(() => { showAccess(); refreshTab(); if (reading) resume(reading); });
+chrome.permissions.onRemoved.addListener(() => { showAccess(); refreshTab(); });
 
 chrome.tabs.onUpdated.addListener((tabId, change) => { // next chapter
   // Its pages are often there long before the last ad, which is when a tab is complete.
@@ -870,6 +905,7 @@ chrome.tabs.onUpdated.addListener((tabId, change) => { // next chapter
 });
 chrome.tabs.onRemoved.addListener((tabId) => { if (tabId === reading?.tabId) stopReading('The manga tab was closed.'); });
 chrome.runtime.onMessage.addListener((message, sender) => {
+  if (message.type === 'icon' && !sender.tab) refreshTab(); // the click gave access to its address
   if (message.type === 'icon' && !sender.tab && message.tabId === reading?.tabId) resume(reading);
   if (message.type !== 'view' || !reading || sender.tab?.id !== reading.tabId) return;
   const { reports, source } = reading;
@@ -969,7 +1005,7 @@ async function capture({ windowId, tabId }, page) {
   if (!(await chrome.tabs.get(tabId)).active) return null; // never photograph another tab
   const url = await chrome.tabs.captureVisibleTab(windowId, { format: 'jpeg', quality: 85 }).catch((error) => {
     if (!/activeTab/.test(error.message)) throw error;
-    throw Object.assign(new Error(`${CLICK_ICON}, so Chrome lets it see the page.`), { noAccess: true });
+    throw Object.assign(new Error(`${CLICK_ICON}, so the browser lets it see the page.`), { noAccess: true });
   });
   if (!(await chrome.tabs.get(tabId)).active) return null;
   const bitmap = await createImageBitmap(await (await fetch(url)).blob());
@@ -1009,7 +1045,7 @@ async function sendReferer(session, urls) {
       removeRuleIds: [2],
       addRules: [{
         id: 2,
-        condition: { initiatorDomains: [chrome.runtime.id], requestDomains: [...session.hosts], resourceTypes: ['xmlhttprequest'] },
+        condition: { initiatorDomains: [location.hostname], requestDomains: [...session.hosts], resourceTypes: ['xmlhttprequest'] },
         action: { type: 'modifyHeaders', requestHeaders: [{ header: 'referer', operation: 'set', value: `${origin}/` }] },
       }],
     });
@@ -1095,11 +1131,12 @@ function applyPage(session) {
   if (left > 0) { // the page may still be in view when the music may change
     session.changing = true;
     session.timer = setTimeout(() => { if (session === reading) applyPage(session); }, left * 1000 + 50);
-    return say(`Page: ${result.mood}.`);
+    if (!held) say(`Page: ${result.mood}.`);
+    return;
   }
   session.applied = true;
-  if (sameOption(option, current)) say(`Page: ${result.mood}. Keeping the music.`);
-  else playOption(option);
+  if (!sameOption(option, current)) playOption(option);
+  else if (!held) say(`Page: ${result.mood}. Keeping the music.`);
 }
 
 /** Waits until the next request is allowed. session.wake ends it early. */
@@ -1347,6 +1384,7 @@ if (inWindow) {
   });
 } else {
   panelWindowId = (await chrome.windows.getCurrent()).id;
+  await refreshTab();
 }
 moved = await takeOver();
 if (inWindow && !moved) window.close(); // for example a window Chrome reopened after a restart
@@ -1355,8 +1393,8 @@ if (moved) {
   reading = moved.reading && newSession(moved.reading);
   $('mode').value = mode;
 }
-if (!inWindow) reportState();
-await chrome.storage.local.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' }); // keep the key away from web pages
+if (!inWindow && !ownWindow) reportState(); // closing the panel's own window ends the music
+await chrome.storage.local.setAccessLevel?.({ accessLevel: 'TRUSTED_CONTEXTS' }); // keep the key away from web pages
 let noticeSeen; // saved when Gemini was the only provider
 ({ apiKey = '', readers = {}, queue = [], songs = {}, folders = [], folder = '', noticeSeen, agreed = noticeSeen ? [PROVIDERS.gemini.site] : [], layout = 'auto' }
   = await chrome.storage.local.get(['apiKey', 'readers', 'queue', 'songs', 'folders', 'folder', 'noticeSeen', 'agreed', 'layout']));

@@ -15,9 +15,9 @@ function chromeEvent() {
 }
 
 /** An extension page with nothing in it but YouTube. */
-export function openExtensionPage(html = '<!doctype html>') {
+export function openExtensionPage(html = '<!doctype html>', { origin = 'chrome-extension://testextension', path = 'panel.html' } = {}) {
   stopClock();
-  const { window } = new JSDOM(html, { url: 'chrome-extension://testextension/panel.html' });
+  const { window } = new JSDOM(html, { url: `${origin}/${path}` });
   const youtube = new FakeYouTube(window);
   window.Element.prototype.scrollIntoView = () => {};
   const rules = new Map();
@@ -93,9 +93,9 @@ class FakeProvider {
   }
 }
 
-/** The real side panel, with these things saved in the browser from before. */
-export async function openPanel(saved = {}) {
-  const page = openExtensionPage(await readFile(PANEL, 'utf8'));
+/** The real side panel, with these things saved in the browser from before. `address` is for another browser, or the panel's own window. */
+export async function openPanel(saved = {}, address = {}) {
+  const page = openExtensionPage(await readFile(PANEL, 'utf8'), address);
   const { window, youtube, chrome } = page;
   const $ = (id) => window.document.getElementById(id);
   const gemini = new FakeGemini();
@@ -103,6 +103,7 @@ export async function openPanel(saved = {}) {
   const store = structuredClone(saved);
   if (store.apiKey) store.apiKey += ++opened; // gemini.js remembers for each key that its limit was reached
   const tab = { id: TAB, windowId: 1, active: true, url: MANGA };
+  const asked = []; // which tabs the panel looked for
   const injected = []; // tabs where the watcher was started
   const allowed = new Set();
   const access = { granted: true }; // whether the reader says yes when Chrome asks
@@ -112,13 +113,14 @@ export async function openPanel(saved = {}) {
 
   const port = { postMessage: () => {}, onDisconnect: chromeEvent() };
   Object.assign(chrome.runtime, { onMessage: chromeEvent(), sendMessage: async () => {}, connect: () => port });
-  chrome.windows = { getCurrent: async () => ({ id: 1 }) };
+  chrome.windows = { getCurrent: async () => ({ id: 1 }), getLastFocused: async () => ({ id: 1 }), onFocusChanged: chromeEvent() };
   chrome.storage = { session: { get: async () => ({}), set: async () => {}, remove: async () => {} }, local: {
     get: async (keys) => structuredClone(Object.fromEntries([keys].flat().filter((key) => key in store).map((key) => [key, store[key]]))),
     set: async (values) => { Object.assign(store, JSON.parse(JSON.stringify(values))); },
     setAccessLevel: async () => {},
     getBytesInUse: async () => 1000,
   } };
+  for (const name of address.missing ?? []) delete chrome.storage.local[name]; // the browser does not have it
   chrome.permissions = {
     contains: async ({ origins }) => origins.every((site) => allowed.has(site)),
     request: async ({ origins }) => { if (access.granted) origins.forEach((site) => allowed.add(site)); return access.granted; },
@@ -126,9 +128,9 @@ export async function openPanel(saved = {}) {
     onAdded: chromeEvent(), onRemoved: chromeEvent(),
   };
   chrome.tabs = {
-    query: async () => [tab], get: async () => tab, sendMessage: async (tabId, { type }) => (type === 'look' ? view : null),
+    query: async (which) => { asked.push(which); return [tab]; }, get: async () => tab, sendMessage: async (tabId, { type }) => (type === 'look' ? view : null),
     captureVisibleTab: async () => `data:image/jpeg,${inView}`,
-    onUpdated: chromeEvent(), onRemoved: chromeEvent(),
+    onActivated: chromeEvent(), onUpdated: chromeEvent(), onRemoved: chromeEvent(),
   };
   chrome.scripting = { executeScript: async ({ target, files = [] }) => { if (files.includes('watcher.js')) injected.push(target.tabId); return []; } };
 
@@ -167,7 +169,7 @@ export async function openPanel(saved = {}) {
   if (problem) throw problem;
 
   return {
-    ...page, $, gemini, provider, store, tab, allowed, access, injected, showPage, allow: (site) => allowed.add(site),
+    ...page, $, gemini, provider, store, tab, allowed, access, injected, asked, showPage, allow: (site) => allowed.add(site),
     /** The feeling of the part that the panel shows as playing, or null. */
     get shown() { return $('now').hidden ? null : $('feeling').textContent; },
     partButton: (feeling) => [...window.document.querySelectorAll('#songs button.part')].find((b) => b.textContent.startsWith(feeling)),

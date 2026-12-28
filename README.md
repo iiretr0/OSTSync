@@ -49,10 +49,18 @@ You need Chrome 116 or newer, and a free [Gemini API key](https://aistudio.googl
 5. Get a Gemini key: sign in to [Google AI Studio](https://aistudio.google.com/apikey) with a Google account, create an API key and copy it.
 6. In the panel, open **Gemini key**, paste it and press **Save**. Treat the key like a password: don't share it.
 
+### Firefox, Edge and Opera
+
+Run `python3 scripts/package.py --unpacked` first. It makes a folder for each browser in `dist/`.
+
+- **Edge:** open `edge://extensions`, turn on **Developer mode**, click **Load unpacked** and choose `dist/edge`. It works as in Chrome.
+- **Firefox 140 or newer:** open `about:debugging#/runtime/this-firefox`, click **Load Temporary Add-on** and choose `dist/firefox/manifest.json`. Firefox removes it when you close the browser. The panel is a sidebar. When you close it, the small player window needs one click before the music goes on, because Firefox plays sound only after a click.
+- **Opera:** open `opera://extensions`, turn on **Developer mode**, click **Load unpacked** and choose `dist/opera`. Opera has no side panel that an extension can open, so the panel opens in a window beside the page. Closing that window stops the music.
+
 ## Use
 
 1. Paste a playlist link, press **Add**, then **Analyze songs**.
-2. Open a manga page, click the extension's icon there, and press **Start reading**. Chrome asks for access to that site the first time.
+2. Open a manga page, click the extension's icon there, and press **Start reading**. The browser asks for access to that site the first time.
 3. Close the panel with its **X** if you want more room. The music goes on, and keeps following the story, in a small player window. Click the manga page and that window goes behind your browser.
 
 To stop, press **Stop the music** in the player window, or close it. Click the extension's icon to get the panel back: the music moves into it and the window closes. If the music is paused when you close the panel, no window opens and the session ends.
@@ -72,10 +80,10 @@ The extension uses AI for two jobs:
 
 With imported songs and another provider, you don't need a Gemini key.
 
-To change who reads the pages, open **Page reading** in the panel, choose a provider, add your key and press **Test and save**. Chrome asks for access to the provider's site. The test sends one small made-up picture with a number in it, and refuses a model that can't read it.
+To change who reads the pages, open **Page reading** in the panel, choose a provider, add your key and press **Test and save**. The browser asks for access to the provider's site. The test sends one small made-up picture with a number in it, and refuses a model that can't read it.
 
 - **OpenAI, DeepSeek, OpenRouter and Groq** are in the list, each with a suggested model. Models come and go, so you can type another one. Text-only models, such as `deepseek-v4-pro`, don't work.
-- **Other (OpenAI-compatible)** takes any address that starts with `https://`. For a server on your own computer, `http://localhost` is fine too, but it must accept requests from a Chrome extension. I haven't tested any local server.
+- **Other (OpenAI-compatible)** takes any address that starts with `https://`. For a server on your own computer, `http://localhost` is fine too, but it must accept requests from a browser extension. I haven't tested any local server.
 
 **This can cost money.** You use your own key, and the provider may charge you for every page. A ChatGPT subscription doesn't include API use. Some providers have free quotas, often small ones, and they can change at any time. Check your provider's prices and limits first, and set a spending limit if it has one.
 
@@ -119,6 +127,8 @@ Pages can be in any language. The mood shown in the panel is always in English.
 
 ## Privacy
 
+The full version is in the [privacy policy](PRIVACY.md).
+
 - Your keys and your song parts stay in your browser's extension storage (not encrypted). Each key is sent only to its own provider.
 - While you read, pictures of the manga page in view and the next 3 are sent to Gemini, or to the provider you chose under **Page reading**, with your songs' titles and the feelings of their parts. What another provider keeps is up to its own terms. On Gemini's free tier, Google may use them to improve its products.
 - To analyze a song, its YouTube link is sent to Gemini. The player is YouTube's own, so YouTube sees what you play.
@@ -128,7 +138,7 @@ Pages can be in any language. The mood shown in the panel is always in English.
 
 ## Permissions
 
-When you install it, Chrome only mentions www.youtube.com, which the player needs. The rest is asked for when it's needed, and you can take it back under **Site access**:
+When you install it, the browser only mentions www.youtube.com, which the player needs. The rest is asked for when it's needed, and you can take it back under **Site access**:
 
 - **The manga site you're on**, when you press **Start reading**, to see which page is in view and follow you across chapters.
 - **The site of the frame the reader is in**, if the pages are inside a frame from another site. The panel asks only when a large frame seems to hold the reader.
@@ -136,7 +146,7 @@ When you install it, Chrome only mentions www.youtube.com, which the player need
 - **Your AI provider's site**, if you choose one other than Gemini. **Forget this provider** takes it back.
 - **All sites**, only if you choose **Allow all sites**. It saves you the questions, and the click on the icon.
 
-Clicking the extension's icon gives it access to that one tab, until you go to another site. Chrome needs that click before the extension can take a picture of the page.
+Clicking the extension's icon gives it access to that one tab, until you go to another site. The browser needs that click before the extension can take a picture of the page.
 
 ## FAQ
 
@@ -148,7 +158,7 @@ Clicking the extension's icon gives it access to that one tab, until you go to a
 
 ## Ideas for later
 
-Firefox support, more manga sites, sharing song parts with other readers, and testing page reading with a local AI. These are ideas, not promises. Tell us which one matters to you in an [issue](../../issues).
+More manga sites, sharing song parts with other readers, and testing page reading with a local AI. These are ideas, not promises. Tell us which one matters to you in an [issue](../../issues).
 
 ## Contributing
 
