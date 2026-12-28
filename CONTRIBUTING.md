@@ -34,6 +34,7 @@ To try the extension, open `chrome://extensions`, turn on **Developer mode**, cl
 | `extension/lib/providers/` | The AI providers that can read pages, and the calls to those that copy OpenAI's API |
 | `extension/lib/handover.js` | What moves between the panel and the player window |
 | `extension/lib/access.js` | Works out which sites to ask access for |
+| `extension/lib/folders.js` | The folders: one for each playlist, and where imported songs go |
 | `extension/lib/parts.js` | Checks song parts, and handles import and export |
 | `src/`, `public/` | The one-video test page |
 | `test/` | The tests. GitHub runs them on every pull request |

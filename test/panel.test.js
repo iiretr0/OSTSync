@@ -166,6 +166,154 @@ test('still shows what is playing after a video is added', async () => {
   assert.equal(panel.shown, 'open battle');
 });
 
+// --- Folders ---
+
+const NEW = 'ccccccccccc';
+const LIST = 'PLabcdefghijkl';
+const twoFolders = { ...saved, folders: [{ name: 'Calm OST', ids: [CALM] }, { name: 'Hunter x Hunter', ids: [FIGHT] }] };
+const folderNames = ({ window }) => [...window.document.querySelectorAll('.folderName span')].map((name) => name.textContent);
+const folderRow = ({ window }, name) => [...window.document.querySelectorAll('.folder')].find((li) => li.querySelector('.folderName span')?.textContent === name);
+const button = (row, text) => [...row.querySelectorAll('button')].find((b) => b.textContent === text);
+
+async function addList(panel, title, ids) {
+  panel.youtube.playlists[LIST] = ids;
+  panel.youtube.titles[LIST] = title;
+  panel.$('link').value = `https://www.youtube.com/playlist?list=${LIST}`;
+  panel.$('load').requestSubmit();
+  await advance(2_000);
+}
+
+test('a playlist gets a folder with its name, and songs saved before stay', async () => {
+  const panel = await openPanel(saved);
+  assert.deepEqual(folderNames(panel), ['My songs']);
+  assert.equal(panel.$('folderChoice').hidden, true);
+  await addList(panel, 'Hunter x Hunter', [FIGHT, NEW]);
+  assert.deepEqual(panel.store.folders, [{ name: 'My songs', ids: [CALM] }, { name: 'Hunter x Hunter', ids: [FIGHT, NEW], list: LIST }]);
+  assert.deepEqual(folderNames(panel), ['My songs', 'Hunter x Hunter']);
+  assert.ok(panel.partButton('open battle'), 'its parts are kept');
+  assert.equal(panel.$('folderChoice').hidden, false);
+});
+
+test('a playlist whose title is unknown still gets a folder', async () => {
+  const panel = await openPanel(saved);
+  await addList(panel, undefined, [NEW]);
+  assert.deepEqual(folderNames(panel), ['My songs', 'Playlist']);
+});
+
+test('plays only from the chosen folder, and remembers it', async () => {
+  const panel = await startReading({ from: { ...twoFolders, folder: 'Calm OST' } }, quiet, { ...fight, plays: 'warm evening' });
+  panel.turnTo(2);
+  await advance(COOLDOWN + CHANGED);
+  assert.deepEqual(panel.youtube.audible, [CALM]);
+  assert.equal(panel.$('folder').value, 'Calm OST');
+});
+
+test('choosing another folder while reading changes the music at once, without a new request', async () => {
+  const panel = await startReading({ from: twoFolders }, quiet);
+  panel.choose('folder', 'Hunter x Hunter');
+  await advance(CHANGED);
+  assert.equal(panel.youtube.heard, FIGHT);
+  assert.equal(panel.store.folder, 'Hunter x Hunter');
+  assert.equal(panel.gemini.asked.length, 1);
+  panel.choose('folder', '');
+  await advance(COOLDOWN + CHANGED);
+  assert.equal(panel.youtube.heard, FIGHT, 'all folders include this one');
+});
+
+test('a folder change also works when the page has no answer', async () => {
+  const panel = await startReading({ from: twoFolders }, quiet);
+  panel.gemini.limited = true;
+  panel.gemini.pages['page-2'] = quiet;
+  panel.showPage(2);
+  await advance(COOLDOWN);
+  panel.choose('folder', 'Hunter x Hunter');
+  await advance(CHANGED);
+  assert.equal(panel.youtube.heard, FIGHT);
+});
+
+test('a chosen folder does not wait for a long cooldown', async () => {
+  const from = { ...twoFolders, cooldown: 600, folders: [{ name: 'A', ids: [CALM] }, { name: 'B', ids: [NEW] }], queue: [CALM, NEW], songs: { ...songs, [NEW]: song(NEW, [0, 60, 'slow dawn', 3]) } };
+  const panel = await startReading({ from }, quiet);
+  panel.choose('folder', 'B');
+  await advance(2 * CHANGED);
+  assert.equal(panel.youtube.heard, NEW);
+});
+
+test('keeps the music when a folder is chosen while it is kept', async () => {
+  const panel = await startReading({ from: twoFolders }, quiet);
+  panel.choose('mode', 'keep');
+  panel.choose('folder', 'Hunter x Hunter');
+  await advance(COOLDOWN + CHANGED);
+  assert.equal(panel.youtube.heard, CALM);
+});
+
+test('renames a folder, and refuses a name that is taken', async () => {
+  const panel = await openPanel({ ...twoFolders, folder: 'Hunter x Hunter' });
+  const rename = async (name) => {
+    panel.window.document.querySelector('.renameField input').value = name;
+    panel.window.document.querySelector('.renameField').requestSubmit();
+    await advance(100);
+  };
+  button(folderRow(panel, 'Hunter x Hunter'), 'Rename').click();
+  await rename('calm ost');
+  assert.match(panel.$('status').textContent, /already/);
+  await rename('HxH');
+  assert.deepEqual(folderNames(panel), ['Calm OST', 'HxH']);
+  assert.equal(panel.store.folder, 'HxH', 'it is still the chosen one');
+});
+
+test('moves a song to another folder', async () => {
+  const panel = await openPanel(twoFolders);
+  const move = folderRow(panel, 'Hunter x Hunter').querySelector('.move');
+  move.value = 'Calm OST';
+  move.dispatchEvent(new panel.window.Event('change'));
+  await advance(100);
+  assert.deepEqual(panel.store.folders, [{ name: 'Calm OST', ids: [CALM, FIGHT] }]);
+});
+
+test('removes a folder after asking, stops its music, and keeps the analyses', async () => {
+  const panel = await openPanel(twoFolders);
+  panel.partButton('open battle').click();
+  await advance(CHANGED);
+  const row = folderRow(panel, 'Hunter x Hunter');
+  const remove = button(row, 'Remove');
+  remove.click();
+  assert.equal(panel.store.folders.length, 2);
+  remove.click();
+  await advance(CHANGED);
+  assert.deepEqual(panel.store.queue, [CALM]);
+  assert.ok(panel.store.songs[FIGHT].parts);
+  assert.equal(panel.youtube.heard, null);
+});
+
+test('edits a song in one folder while it is also in another', async () => {
+  const panel = await openPanel({ ...saved, folders: [{ name: 'A', ids: [CALM] }, { name: 'B', ids: [CALM, FIGHT] }] });
+  folderRow(panel, 'B').querySelector('.edit').click();
+  assert.equal(panel.window.document.querySelectorAll('form.editor').length, 1);
+  folderRow(panel, 'B').querySelector('.feelingInput').value = 'silent dawn';
+  folderRow(panel, 'B').querySelector('.feelingInput').dispatchEvent(new panel.window.Event('input'));
+  panel.window.document.querySelector('form.editor').requestSubmit();
+  await advance(100);
+  for (const name of ['A', 'B']) assert.match(folderRow(panel, name).textContent, /silent dawn/);
+});
+
+test('exports the folders, and imports them again', async () => {
+  const panel = await openPanel(twoFolders);
+  let blob;
+  const { createObjectURL, revokeObjectURL } = URL;
+  Object.assign(URL, { createObjectURL: (made) => { blob = made; return 'blob:x'; }, revokeObjectURL: () => {} });
+  panel.window.HTMLAnchorElement.prototype.click = () => {};
+  panel.$('export').click();
+  Object.assign(URL, { createObjectURL, revokeObjectURL });
+  const text = await blob.text();
+  const other = await openPanel({});
+  Object.defineProperty(other.$('files'), 'files', { value: [{ name: 'ostsync-songs.json', text: async () => text }] });
+  other.$('files').onchange();
+  await advance(500);
+  assert.deepEqual(other.store.folders, twoFolders.folders);
+  assert.equal(other.store.songs[CALM].folders, undefined);
+});
+
 // --- Following the pages ---
 
 test('sends nothing before the reader has seen what leaves the browser', async () => {
