@@ -5,7 +5,7 @@ import { openExtensionPage } from '../testing/extension-page.js';
 import { advance, until } from '../testing/time.js';
 
 const option = (videoId, start, end = start + 30) => ({ videoId, title: videoId, part: { start, end, feeling: 'calm', energy: 3, canLoop: true } });
-const FADE = 1_000; // a little more than one fade
+const FADE = 2_600; // a little more than one fade
 
 afterEach(() => mock.timers.reset());
 
@@ -24,9 +24,10 @@ async function openPlayer() {
 
 /** Plays a part and waits until it has faded in. */
 async function playing(player, part) {
-  const result = player.play(part);
-  await advance(3 * FADE);
-  assert.equal(await result, true);
+  let result;
+  player.play(part).then((value) => { result = value; });
+  await until(() => result !== undefined, 'the part to fade in');
+  assert.equal(result, true);
 }
 
 test('opens the YouTube player, with the Referer that YouTube asks for', async () => {
@@ -61,7 +62,7 @@ test('starts a part at its beginning, silent, and fades to the chosen volume', a
   await until(() => youtube.playing, 'the song to start');
   assert.deepEqual(youtube.starts, [{ videoId: 'song-a', time: 60, volume: 0 }]);
   const volumes = [];
-  for (let i = 0; i < 20; i++) { await advance(100); volumes.push(youtube.volume); }
+  for (let i = 0; i < 30; i++) { await advance(100); volumes.push(youtube.volume); }
   assert.equal(await result, true);
   assert.deepEqual(volumes, volumes.toSorted((a, b) => a - b), 'the volume only goes up');
   assert.ok(volumes.some((volume) => volume > 0 && volume < 40), 'it goes up in steps');
@@ -80,6 +81,55 @@ test('fades out before it changes to another song', async () => {
   assert.equal(await result, true);
   assert.equal(youtube.heard, 'song-b');
   assert.equal(youtube.starts.at(-1).time, 30);
+});
+
+test('fades slowly and evenly to the ear when the song changes', async () => {
+  const { player, youtube } = await openPlayer();
+  await playing(player, option('song-a', 0));
+  const result = player.play(option('song-b', 0));
+  const out = [];
+  while (youtube.videoId === 'song-a') { out.push(youtube.volume); await advance(50); }
+  assert.ok(out.length * 50 >= 1_900, `fades out in ${out.length * 50} ms`);
+  const half = out[Math.floor(out.length / 2)];
+  assert.ok(half > 70 * 0.15 && half < 70 * 0.35, `a quarter of the volume sounds like half: ${half}`);
+  const drops = out.slice(1).map((volume, i) => out[i] - volume);
+  assert.ok(Math.max(...drops) <= 5, `no step is heard: ${out}`);
+  await until(() => youtube.playing, 'the next song');
+  const began = Date.now();
+  await until(() => youtube.volume === 70, 'the full volume');
+  assert.ok(Date.now() - began >= 2_000);
+  await advance(500);
+  assert.equal(await result, true);
+});
+
+test('a short part is not all fades, and still ends in time', async () => {
+  const { player, youtube, ended } = await openPlayer();
+  await playing(player, option('song-a', 10, 13));
+  assert.ok(youtube.time < 11.8, `full volume at ${youtube.time}s`);
+  await until(() => ended.length, 'the end of the part');
+  assert.ok(youtube.time < 12.2, `told at ${youtube.time}s`);
+});
+
+test('a song taken over near the end of its part still ends in time', async () => {
+  const { player, youtube, ended } = await openPlayer();
+  const result = player.play(option('song-a', 0, 30), 28);
+  await until(() => ended.length, 'the end of the part');
+  assert.equal(await result, true);
+  assert.ok(youtube.time < 30, `told at ${youtube.time}s`);
+});
+
+test('choosing again during a fade goes on with it, and does not start it over', async () => {
+  const { player, youtube } = await openPlayer();
+  await playing(player, option('song-a', 0));
+  const first = player.play(option('song-b', 0));
+  await advance(1_000);
+  const before = youtube.volume;
+  const second = player.play(option('song-c', 0));
+  const began = Date.now();
+  await until(() => { assert.ok(youtube.volume <= before); return youtube.videoId === 'song-c'; }, 'the second choice');
+  assert.ok(Date.now() - began < 1_300, `after ${Date.now() - began} ms`);
+  await advance(2 * FADE);
+  assert.deepEqual(await Promise.all([first, second]), [false, true]);
 });
 
 test('moves to another part of the same song', async () => {
