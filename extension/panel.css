@@ -101,6 +101,8 @@ button:disabled { cursor: default; }
 #volume { flex: 1; min-width: 0; height: 24px; margin: 0; appearance: none; background: none; cursor: pointer; }
 #volume::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: linear-gradient(to right, var(--ink) var(--level, 70%), #12183a40 var(--level, 70%)); }
 #volume::-webkit-slider-thumb { appearance: none; width: 16px; height: 16px; margin-top: -6px; border-radius: 50%; background: var(--ink); }
+#volume::-moz-range-track { height: 4px; border-radius: 2px; background: linear-gradient(to right, var(--ink) var(--level, 70%), #12183a40 var(--level, 70%)); }
+#volume::-moz-range-thumb { width: 16px; height: 16px; border: 0; border-radius: 50%; background: var(--ink); }
 
 /* --- A song drawn as a row of manga panels, one per part --- */
 .strip { display: flex; gap: 3px; height: 14px; overflow: hidden; border-radius: 4px; }
@@ -230,6 +232,7 @@ label.line { margin-top: 8px; font-size: 13px; }
 .settings ul { margin: 8px 0 0; padding-left: 18px; font-size: 13px; color: var(--soft); }
 .settings li + li { margin-top: 6px; }
 .settings b { color: var(--paper); font-weight: 600; }
+.settings a { color: var(--paper); }
 .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 .actions button { padding: 6px 12px; border-radius: 7px; background: var(--raised); font-size: 13px; font-weight: 600; }
 #agreed { background: var(--paper); color: var(--ink); }

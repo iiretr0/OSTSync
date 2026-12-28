@@ -1,10 +1,13 @@
-import { PLAYER_WINDOW } from './lib/handover.js';
+import { OWN_WINDOW, PLAYER_WINDOW } from './lib/handover.js';
 
 // Opened from here instead of with openPanelOnActionClick, because a click handled here also gives
-// access to the tab (activeTab). Without that, Chrome only allows pictures of a page with access to all sites.
-chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: false });
+// access to the tab (activeTab). Without that, browsers only allow pictures of a page with access to all sites.
+chrome.sidePanel?.setPanelBehavior({ openPanelOnActionClick: false });
 chrome.action.onClicked.addListener((tab) => {
-  chrome.sidePanel.open({ windowId: tab.windowId });
+  // Nothing may come before opening it, or the click no longer counts.
+  if (chrome.sidePanel) chrome.sidePanel.open({ windowId: tab.windowId }); // Chrome and Edge
+  else if (chrome.sidebarAction?.open) chrome.sidebarAction.open(); // Firefox
+  else openOwnWindow(tab.windowId); // Opera has no side panel that an extension can open
   chrome.runtime.sendMessage({ type: 'icon', tabId: tab.id }).catch(() => {}); // the panel may not be open yet
 });
 
@@ -13,12 +16,25 @@ chrome.action.onClicked.addListener((tab) => {
 // also keeps this worker awake to notice the closing.
 const WIDTH = 340;
 const HEIGHT = 480;
+const OWN_WIDTH = 420;
+const OWN_HEIGHT = 900;
 chrome.runtime.onConnect.addListener((port) => {
   if (port.name !== 'panel') return;
   let state = null;
   port.onMessage.addListener((message) => { state = message; });
   port.onDisconnect.addListener(() => { if (state && !state.paused) openPlayerWindow(state); });
 });
+
+/** The whole panel in a window beside the page, or the one that is already open. */
+async function openOwnWindow(windowId) {
+  const [open] = await chrome.runtime.getContexts({ contextTypes: ['TAB'], documentUrls: [chrome.runtime.getURL(OWN_WINDOW)] });
+  if (open) return chrome.windows.update(open.windowId, { focused: true });
+  const { left, top, width, height } = await chrome.windows.get(windowId);
+  await chrome.windows.create({
+    url: OWN_WINDOW, type: 'popup', width: OWN_WIDTH, height: Math.min(height, OWN_HEIGHT),
+    left: Math.max(0, left + width - OWN_WIDTH), top: Math.max(0, top),
+  });
+}
 
 async function openPlayerWindow(state) {
   await chrome.storage.session.set({ handover: state });

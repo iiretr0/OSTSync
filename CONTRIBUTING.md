@@ -8,7 +8,7 @@ Thanks for helping! The easiest ways to help:
 
 ## Run it
 
-You need Node.js 22.9 or newer, and 22.13 or newer for the tests.
+You need Node.js 22.9 or newer, and 22.13 or newer and Python 3 for the tests.
 
 ```
 npm install     # once, for the tests; the extension itself has no dependencies
@@ -17,6 +17,8 @@ npm run fake    # opens a one-video test page with made-up song data
 ```
 
 To try the extension, open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked** and choose the `extension` folder. After a change, click the reload icon on the extension and reopen the side panel.
+
+`extension/` is the Chrome version. For the other browsers, `python3 scripts/package.py` makes a zip for each store in `dist/`, and `--unpacked` also makes folders to load. The code is the same everywhere, so check whether an API exists before you call it, and write browser differences in the manifest into `scripts/package.py`. In Firefox, ask for access directly in the click handler: after an `await` it is refused.
 
 ## Where things are
 
@@ -36,6 +38,8 @@ To try the extension, open `chrome://extensions`, turn on **Developer mode**, cl
 | `extension/lib/access.js` | Works out which sites to ask access for |
 | `extension/lib/folders.js` | The folders: one for each playlist, and where imported songs go |
 | `extension/lib/parts.js` | Checks song parts, and handles import and export |
+| `scripts/package.py` | Makes the packages for the Firefox, Opera and Edge stores |
+| `docs/store-listing.md` | What to paste and upload in each store |
 | `src/`, `public/` | The one-video test page |
 | `test/` | The tests. GitHub runs them on every pull request |
 | `testing/` | Stand-ins for Chrome, YouTube, the AI providers and a manga page, used by the tests |

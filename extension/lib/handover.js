@@ -1,5 +1,6 @@
 // Moving the music between the side panel and the player window. No browser code here, so it is easy to test.
 export const PLAYER_WINDOW = 'panel.html?window'; // the same page as the panel, with only the player and its controls
+export const OWN_WINDOW = 'panel.html?own'; // the whole panel in a window, for browsers without a side panel
 
 /** Where in the song to go on: the player's time if it is in this part, otherwise the part's start. */
 export function resumeTime({ videoData, currentTime }, { videoId, part }) {

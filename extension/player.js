@@ -1,5 +1,5 @@
 // The official YouTube embed, controlled with the IFrame API's messages. Extension pages may not
-// load YouTube's own API script (Chrome blocks remote code), so the messages are sent directly.
+// load YouTube's own API script (browsers block remote code), so the messages are sent directly.
 const YOUTUBE = 'https://www.youtube.com';
 const PLAYING = 1;
 const ENDED = 0;
@@ -39,14 +39,16 @@ export class Player {
   #outMs = FADE_OUT_MS; // how long the part that plays takes to fade out
 
   async open(container) {
-    // YouTube requires a Referer, and Chrome sends none from extension pages.
-    const id = chrome.runtime.id;
+    // YouTube requires a Referer, and browsers send none from extension pages.
+    // Requests come from the page's own host. In Firefox that is random for each installation, so YouTube is
+    // told the extension's ID instead: only the part after the @, because the rest is not an address.
+    const site = chrome.runtime.id.split('@').at(-1);
     await chrome.declarativeNetRequest.updateSessionRules({
       removeRuleIds: [1],
       addRules: [{
         id: 1,
-        condition: { initiatorDomains: [id], requestDomains: ['www.youtube.com'], resourceTypes: ['sub_frame'] },
-        action: { type: 'modifyHeaders', requestHeaders: [{ header: 'referer', operation: 'set', value: `https://${id}/` }] },
+        condition: { initiatorDomains: [location.hostname], requestDomains: ['www.youtube.com'], resourceTypes: ['sub_frame'] },
+        action: { type: 'modifyHeaders', requestHeaders: [{ header: 'referer', operation: 'set', value: `https://${site}/` }] },
       }],
     });
     this.frame = document.createElement('iframe');
@@ -131,7 +133,7 @@ export class Player {
 
   /** Calls `step` with 0 to 1 for as long as the fade takes, unless another action replaces it. */
   async #fade(ms, run, step) {
-    // By the clock, not by counting steps: Chrome slows timers down in a window that is covered.
+    // By the clock, not by counting steps: browsers slow timers down in a window that is covered.
     const began = Date.now();
     for (let done = 0; done < 1 && run === this.run;) {
       done = Math.min(1, (Date.now() - began) / ms);

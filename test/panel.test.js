@@ -642,3 +642,46 @@ test('at the limit of another provider the music goes on, and nothing goes to Ge
   assert.match(panel.$('usage').textContent, /ai\.example’s limit is reached/);
   assert.deepEqual(panel.gemini.asked, []);
 });
+
+// --- Other browsers ---
+
+const FIREFOX = { origin: 'moz-extension://a-random-id' };
+
+test('in Firefox, a panel that had no click waits for one before it plays', async (t) => {
+  const activation = { hasBeenActive: false };
+  Object.defineProperty(navigator, 'userActivation', { configurable: true, value: activation });
+  t.after(() => { delete navigator.userActivation; });
+  const panel = await openPanel(saved, FIREFOX);
+  panel.partButton('warm evening').onclick();
+  await advance(CHANGED);
+  assert.equal(panel.youtube.heard, null);
+  assert.match(panel.$('status').textContent, /Click here/);
+  assert.equal(panel.shown, 'warm evening');
+  activation.hasBeenActive = true;
+  panel.$('status').click();
+  await advance(CHANGED);
+  assert.equal(panel.youtube.heard, CALM);
+  assert.ok(panel.youtube.time >= 90);
+});
+
+test('in Firefox, the page is asked for access in the same moment as the click', async () => {
+  const panel = await openPanel(saved, FIREFOX);
+  let asked = 0;
+  panel.chrome.permissions.request = async () => { asked++; return true; };
+  panel.$('read').click();
+  assert.equal(asked, 1); // without waiting for anything
+});
+
+test('opens without the calls that Firefox does not have', async () => {
+  const panel = await openPanel(saved, { ...FIREFOX, missing: ['setAccessLevel', 'getBytesInUse'] });
+  assert.equal(panel.$('read').disabled, false);
+  assert.match(panel.$('saved').textContent, /2 analyzed songs/);
+});
+
+test('in a window of its own, the panel reads the tab of the browser window used last', async () => {
+  const panel = await openPanel(saved, { path: 'panel.html?own' });
+  panel.$('read').click();
+  await until(() => panel.injected.length, 'the watcher to start');
+  assert.deepEqual(panel.injected, [TAB]);
+  assert.deepEqual(panel.asked.at(-1), { active: true, windowId: 1 });
+});
