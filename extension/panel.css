@@ -95,6 +95,8 @@ button:disabled { cursor: default; }
 .controls + .choice { margin-top: 14px; }
 .choice select { max-width: calc(100% - 58px); margin-left: auto; flex: 1; min-width: 0; padding: 5px 8px; border: 0; border-radius: 7px; background: #12183a26; color: inherit; font: inherit; cursor: pointer; }
 .choice select:disabled { opacity: .6; cursor: default; }
+.choice span { margin-left: auto; }
+#cooldown { width: 72px; margin-right: 4px; padding: 5px 8px; border: 0; border-radius: 7px; background: #12183a26; font-variant-numeric: tabular-nums; }
 .choice option { background: var(--raised); color: var(--paper); }
 #volume { flex: 1; min-width: 0; height: 24px; margin: 0; appearance: none; background: none; cursor: pointer; }
 #volume::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: linear-gradient(to right, var(--ink) var(--level, 70%), #12183a40 var(--level, 70%)); }

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { imageSites, siteName, sitePattern } from '../extension/lib/access.js';
-import { afterEnd, closestPart, cooldownLeft, listOptions, pagesToRead, playableChoice, shouldSwitch } from '../extension/lib/director.js';
+import { afterEnd, closestPart, cooldownLeft, listOptions, pagesToRead, playableChoice, readCooldown, shouldSwitch } from '../extension/lib/director.js';
 import { readPages } from '../extension/lib/gemini.js';
 import { packState, resumeTime } from '../extension/lib/handover.js';
 import { checkEdits, countSaved, findRoom, importSongs, isOld, isPlayable, middleOf, parsePlaylistId, sizeText, splitDraft, splitProblem, timeText } from '../extension/lib/parts.js';
@@ -201,6 +201,20 @@ test('finds room for a new part', () => {
 });
 
 test('a song needs at least one part', () => assert.equal(checkEdits([], 100).valid, false));
+
+test('the reader can choose another cooldown', () => {
+  const at = (energy, start = 0) => ({ videoId: 'a', part: { start, energy } });
+  assert.equal(cooldownLeft(at(5), at(6, 30), 20, 60), 40);
+  assert.equal(cooldownLeft(at(5), at(6, 30), 0, 0), 0);
+  assert.equal(cooldownLeft(at(5), at(9, 30), 0, 60), 0, 'a big jump never waits');
+  assert.equal(shouldSwitch(at(5), at(6, 30), 20, 60), false);
+  assert.equal(shouldSwitch(at(5), at(6, 30), 60, 60), true);
+});
+
+test('a typed cooldown is whole seconds from 0 to an hour', () => {
+  assert.deepEqual(['45', ' 0 ', 7.6, -3, 99999].map(readCooldown), [45, 0, 8, 0, 3600]);
+  for (const nothing of ['', '  ', 'soon', null, undefined, NaN]) assert.equal(readCooldown(nothing), null);
+});
 
 test('the cooldown counts down, and a jump of 4 in energy skips it', () => {
   const at = (energy, start = 0) => ({ videoId: 'x', part: part(start, energy) });

@@ -9,7 +9,7 @@
 ## What makes it different
 
 - **It picks the part, not just the song.** Each song is split into parts (a calm intro, a battle build-up, a sad ending), and the music starts from the part that fits the page.
-- **It doesn't jump around.** The music keeps playing through a scene. It only changes when the story really changes: not within 15 seconds of the last change, unless the mood jumps by 4 or more on the 10-point energy scale.
+- **It doesn't jump around.** The music keeps playing through a scene. It only changes when the story really changes: not within 15 seconds of the last change (you can [set your own cooldown](#use)), unless the mood jumps by 4 or more on the 10-point energy scale.
 - **It reads ahead.** Gemini looks at the page you're on and the next 3, so the music is ready before you turn the page.
 - **Your music, your taste.** Use the anime's OST, a lo-fi mix or any public YouTube playlist. Nothing is downloaded or bundled.
 - **See the song at a glance.** Every song is drawn as a row of manga panels, colored by energy, so you can see where it's calm and where it explodes.
@@ -40,6 +40,8 @@ You need Chrome 116 or newer, and a free [Gemini API key](https://aistudio.googl
 3. Close the panel with its **X** if you want more room. The music goes on, and keeps following the story, in a small player window. Click the manga page and that window goes behind your browser.
 
 To stop, press **Stop the music** in the player window, or close it. Click the extension's icon to get the panel back: the music moves into it and the window closes. If the music is paused when you close the panel, no window opens and the session ends.
+
+Under **Cooldown** you choose how many seconds music plays before it may change, from 0 (no wait) to 3600 (an hour). It starts at 15. A big jump in mood, 4 or more on the energy scale, still changes the music at once.
 
 If your browser is full screen, the player window may open in a space of its own.
 
