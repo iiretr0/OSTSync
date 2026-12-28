@@ -316,6 +316,61 @@ test('exports the folders, and imports them again', async () => {
 
 // --- Following the pages ---
 
+// --- Analyzing songs ---
+
+const three = { queue: [CALM, FIGHT, 'ccccccccccc'], songs: {}, noticeSeen: true, apiKey: 'key' };
+const idle = (panel) => () => !panel.$('analyze').textContent.startsWith('Stop');
+
+test('a song that fails while Gemini is busy gets another turn after the others', async () => {
+  const panel = await openPanel(three);
+  panel.gemini.failures[CALM] = 6; // every model, twice
+  panel.$('analyze').click();
+  await until(() => /Trying again in/.test(panel.$('status').textContent), 'the break before another turn', 120_000);
+  assert.ok(panel.store.songs[FIGHT].parts && panel.store.songs.ccccccccccc.parts);
+  assert.match(panel.store.songs[CALM].error, /busy/);
+  await until(idle(panel), 'the end', 120_000);
+  assert.ok(panel.store.songs[CALM].parts);
+  assert.equal(panel.store.songs[CALM].error, undefined);
+  assert.equal(panel.gemini.listened.at(-1), CALM);
+  assert.match(panel.$('status').textContent, /All songs are done/);
+});
+
+test('gives up after three turns, says why, and has a button to try again', async () => {
+  const panel = await openPanel(three);
+  panel.gemini.failure = 500;
+  panel.gemini.failures[CALM] = 9; // three models, three turns
+  panel.$('analyze').click();
+  await until(idle(panel), 'the end', 400_000);
+  assert.match(panel.$('status').textContent, /1 failed/);
+  assert.match(panel.$('songs').textContent, /Failed: No Gemini model could do it: .*error 500 \(Not now\)/);
+  [...panel.$('songs').querySelectorAll('button')].find((b) => b.textContent === 'Try again').click();
+  await until(() => panel.store.songs[CALM].parts, 'the song to be analyzed', 60_000);
+});
+
+test('does not wait for a video that Gemini or YouTube will never open', async () => {
+  const panel = await openPanel(three);
+  panel.gemini.failure = 403;
+  panel.gemini.failures[CALM] = 99;
+  panel.youtube.errors[FIGHT] = 100;
+  panel.$('analyze').click();
+  await until(idle(panel), 'the end', 30_000);
+  assert.deepEqual(panel.gemini.listened, [CALM, 'ccccccccccc']);
+  assert.match(panel.$('status').textContent, /2 failed/);
+});
+
+test('stops at once during the break before another turn', async () => {
+  const panel = await openPanel(three);
+  panel.gemini.failures[CALM] = 99;
+  panel.$('analyze').click();
+  await until(() => /Trying again in/.test(panel.$('status').textContent), 'the break', 120_000);
+  const asked = panel.gemini.listened.length;
+  panel.$('analyze').click();
+  await until(idle(panel), 'the end', 2_000);
+  await advance(100_000);
+  assert.equal(panel.gemini.listened.length, asked);
+  assert.match(panel.$('status').textContent, /Stopped/);
+});
+
 test('sends nothing before the reader has seen what leaves the browser', async () => {
   const panel = await openPanel({ ...saved, noticeSeen: false });
   panel.$('read').click();

@@ -53,7 +53,7 @@ Use MM:SS times and never go past ${clock(duration)}.`,
 }
 
 export function readResponse(body) {
-  if (body.status !== 'completed') throw new Error(`Gemini did not finish (status: ${body.status}).`);
+  if (body.status !== 'completed') throw new Error(`Gemini did not finish (status: ${body.status}${body.error?.message ? `, ${body.error.message}` : ''}).`);
   const text = (body.steps ?? [])
     .filter((step) => step.type === 'model_output')
     .flatMap((step) => step.content ?? [])
@@ -75,10 +75,17 @@ export function retrySeconds(message) {
   return Number(h) * 3600 + Number(m) * 60 + Math.ceil(Number(s)) || 60;
 }
 
+// Gemini's answers when it will not process something because of what is in it. Asking again does not help.
+// https://ai.google.dev/gemini-api/docs/api-errors
+const REFUSALS = ['safety', 'recitation', 'language', 'prohibited_content', 'spii', 'blocklist', 'content_blocked'];
+
 // Songs normally take under a minute. Longer videos get more time, up to 4 minutes.
 const timeLimit = (duration) => Math.min(240, Math.max(90, duration / 4)) * 1000;
 
-// Sends one request, moving to the next model when one is busy or silent.
+/**
+ * Sends one request, moving to the next model when one is busy, silent or fails. When none could do it, the error
+ * has `limited` and `retryAfter` if all are used up, or `temporary` if the same request may work a little later.
+ */
 async function ask({ models, buildBody, apiKey, fetchImpl, retryDelay, timeout, onProgress, onRequest = () => {} }) {
   const send = async (name) => {
     const response = await fetchImpl(ENDPOINT, {
@@ -95,6 +102,8 @@ async function ask({ models, buildBody, apiKey, fetchImpl, retryDelay, timeout, 
   };
   const problems = [];
   const waits = []; // seconds until each used-up model is available again
+  let temporary = false;
+  let refusals = 0;
   for (const name of new Set(models)) {
     const limitKey = `${apiKey} ${name}`;
     const blockedFor = Math.ceil(((limitedUntil.get(limitKey) ?? 0) - Date.now()) / 1000);
@@ -113,28 +122,47 @@ async function ask({ models, buildBody, apiKey, fetchImpl, retryDelay, timeout, 
       } catch (error) {
         if (error.name === 'TimeoutError') { result = null; break; }
         if (attempt === 2) {
-          throw new Error(`Could not reach Gemini (${error.cause?.message ?? error.message}). Check your internet, VPN or ad blocker.`);
+          const message = `Could not reach Gemini (${error.cause?.message ?? error.message}). Check your internet, VPN or ad blocker.`;
+          throw Object.assign(new Error(message), { temporary: true });
         }
       }
       if (attempt === 1) await new Promise((resolve) => setTimeout(resolve, retryDelay));
     }
-    if (!result) problems.push(`${name} did not answer in ${Math.round(timeout / 1000)}s`);
-    else if (result.status === 503) problems.push(`${name} is busy`);
-    else if (result.status === 429) {
-      const seconds = retrySeconds(result.body.error?.message);
+    const { code, message = result?.statusText } = result?.body.error ?? {};
+    if (!result) {
+      temporary = true;
+      problems.push(`${name} did not answer in ${Math.round(timeout / 1000)}s`);
+    } else if (result.status === 503) {
+      temporary = true;
+      problems.push(`${name} is busy`);
+    } else if (REFUSALS.includes(code)) {
+      refusals++;
+      problems.push(`${name} refused it (${code})`);
+    } else if (result.status === 429) {
+      const seconds = retrySeconds(message);
       limitedUntil.set(limitKey, Date.now() + seconds * 1000);
       waits.push(seconds);
       problems.push(`${name} has reached its free limit`);
     } else if (result.status === 403) {
       // Seen for some public videos, every time, while the same key works for others.
       throw new Error('Gemini is not allowed to open this. If other songs work, try another upload of this song; if none do, check your key');
+    } else if ([401, 402].includes(result.status) || /api key/i.test(message)) { // no model will accept this key
+      throw new Error(`Gemini error ${result.status} from ${name}: ${message}`);
     } else if (!result.ok) {
-      throw new Error(`Gemini error ${result.status} from ${name}: ${result.body.error?.message ?? result.statusText}`);
+      // Also for 400: Gemini sometimes calls a YouTube link invalid, and accepts the same request a moment later.
+      temporary = true;
+      problems.push(`${name} gave error ${result.status} (${message})`);
     } else {
-      return { data: readResponse(result.body), usage: result.body.usage ?? null, model: name };
+      try {
+        return { data: readResponse(result.body), usage: result.body.usage ?? null, model: name };
+      } catch (error) {
+        temporary = true;
+        problems.push(`${name}: ${error.message.replace(/\.$/, '')}`);
+      }
     }
   }
-  const error = new Error(`No Gemini model could do it: ${problems.join('; ')}.`);
+  if (refusals && refusals === problems.length) throw new Error('Gemini refuses to process this because of its content. For a song, try another upload of it.');
+  const error = Object.assign(new Error(`No Gemini model could do it: ${problems.join('; ')}.`), { temporary });
   if (waits.length === problems.length) { // every model is used up, so waiting is the only option
     error.limited = true;
     error.retryAfter = Math.min(...waits);
@@ -142,9 +170,10 @@ async function ask({ models, buildBody, apiKey, fetchImpl, retryDelay, timeout, 
   throw error;
 }
 
+/** `patience` multiplies the time each model gets, for a song that took too long before. */
 export async function analyzeWithGemini({
   videoId, duration, apiKey, model = MODELS[0], fetchImpl = (...args) => fetch(...args),
-  retryDelay = 5_000, timeout = timeLimit(duration), onProgress = () => {},
+  retryDelay = 5_000, patience = 1, timeout = timeLimit(duration) * patience, onProgress = () => {},
 }) {
   const { data, usage, model: used } = await ask({
     models: [model, ...MODELS],

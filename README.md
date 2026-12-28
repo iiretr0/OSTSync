@@ -60,6 +60,7 @@ Run `python3 scripts/package.py --unpacked` first. It makes a folder for each br
 ## Use
 
 1. Paste a playlist link, press **Add**, then **Analyze songs**.
+   If a song fails because Gemini is busy, too slow or gives an error, the others go on and it gets up to two more turns at the end. A song that still fails shows the reason and a **Try again** button. Gemini can't open some videos at all, such as private ones; another upload of the same song may work.
 2. Open a manga page, click the extension's icon there, and press **Start reading**. The browser asks for access to that site the first time.
 3. Close the panel with its **X** if you want more room. The music goes on, and keeps following the story, in a small player window. Click the manga page and that window goes behind your browser.
 

@@ -52,6 +52,19 @@ class FakeGemini {
   pages = {};
   asked = []; // the names of the pages in each request
   limited = false;
+  listened = []; // the song in each request about a song
+  failures = {}; // video ID -> how many requests about it get `failure`
+  failure = 503;
+
+  listen(videoId) {
+    this.listened.push(videoId);
+    if (this.failures[videoId] > 0) {
+      this.failures[videoId]--;
+      return Response.json({ error: { message: 'Not now' } }, { status: this.failure });
+    }
+    const parts = [{ start: '00:00', end: '03:20', feeling: `all of ${videoId}`, energy: 5, canLoop: true }];
+    return Response.json({ status: 'completed', steps: [{ type: 'model_output', content: [{ type: 'text', text: JSON.stringify({ parts }) }] }] });
+  }
 
   read(names, text) {
     return names.map((name) => {
@@ -61,6 +74,7 @@ class FakeGemini {
   }
 
   answer(body) {
+    if (body.input[0].type === 'video') return this.listen(new URL(body.input[0].uri).searchParams.get('v'));
     const names = body.input.filter(({ type }) => type === 'image').map(({ data }) => atob(data));
     this.asked.push(names);
     if (this.limited) return Response.json({ error: { message: 'Please retry in 10m0s' } }, { status: 429 });

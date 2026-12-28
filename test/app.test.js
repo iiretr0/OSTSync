@@ -91,6 +91,32 @@ test('explains a video Gemini may not open', async () => {
   await assert.rejects(analyzeWithGemini({ videoId: ID, duration: 60, apiKey: 'no', fetchImpl: refused }), /another upload/);
 });
 
+test('moves on when a model fails or gives no usable answer', async () => {
+  const bad = {
+    'a server error': () => Response.json({ error: { message: 'Internal error' } }, { status: 500 }),
+    'a link called invalid': () => Response.json({ error: { message: 'Request contains an invalid argument.' } }, { status: 400 }),
+    'an unfinished answer': () => Response.json({ status: 'incomplete' }),
+    'broken JSON': () => Response.json({ status: 'completed', steps: [{ type: 'model_output', content: [{ type: 'text', text: '{"parts":[' }] }] }),
+    'a refusal': () => Response.json({ error: { code: 'recitation', message: 'Blocked' } }, { status: 400 }),
+  };
+  for (const [what, answer] of Object.entries(bad)) {
+    const args = { videoId: ID, duration: 60, apiKey: what, retryDelay: 0 };
+    const result = await analyzeWithGemini({ ...args, fetchImpl: async (url, { body }) => (JSON.parse(body).model.includes('lite') ? answer() : done()) });
+    assert.equal(result.model, 'gemini-3.6-flash', what);
+    await assert.rejects(analyzeWithGemini({ ...args, fetchImpl: async () => answer() }), (error) => !!error.temporary === (what !== 'a refusal'), what);
+  }
+});
+
+test('a busy model among used-up ones is worth another try, a wrong key is not', async () => {
+  const args = { videoId: ID, duration: 60, retryDelay: 0 };
+  const mixed = async (url, { body }) => Response.json({ error: { message: 'retry in 5h' } }, { status: JSON.parse(body).model.includes('lite') ? 503 : 429 });
+  await assert.rejects(analyzeWithGemini({ ...args, apiKey: 'mixed', fetchImpl: mixed }), (error) => error.temporary && !error.limited);
+  let asked = 0;
+  const wrong = async () => { asked++; return Response.json({ error: { message: 'API key not valid.' } }, { status: 400 }); };
+  await assert.rejects(analyzeWithGemini({ ...args, apiKey: 'wrong', fetchImpl: wrong }), (error) => /API key/.test(error.message) && !error.temporary);
+  assert.equal(asked, 1);
+});
+
 test('reads how long to wait', () => {
   assert.equal(retrySeconds('Please retry in 19h7m52s or upgrade'), 68872);
   assert.equal(retrySeconds('Please retry in 31.2s.'), 32);
