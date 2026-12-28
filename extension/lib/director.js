@@ -49,10 +49,11 @@ export function afterEnd(current, options) {
 /**
  * Which pages to send next: the one in view if it has no answer, plus upcoming ones without one.
  * Upcoming pages that could not be loaded are left out until they are in view, where they can be captured.
- * Waits until two are missing (or the very next one is), so pages travel together and save requests.
+ * Waits until two are missing (or the very next one is), so pages travel together and save requests. Not when
+ * requests are `free`.
  */
-export function pagesToRead(page, answered, failed) {
+export function pagesToRead(page, answered, failed, free = false) {
   const missing = page.ahead.filter(({ key }) => !answered.has(key) && !failed.has(key));
   if (!answered.has(page.key)) return [page, ...missing];
-  return missing.length >= 2 || (missing.length && missing[0] === page.ahead[0]) ? missing : [];
+  return free || missing.length >= 2 || (missing.length && missing[0] === page.ahead[0]) ? missing : [];
 }

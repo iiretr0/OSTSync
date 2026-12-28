@@ -740,3 +740,34 @@ test('in a window of its own, the panel reads the tab of the browser window used
   assert.deepEqual(panel.injected, [TAB]);
   assert.deepEqual(panel.asked.at(-1), { active: true, windowId: 1 });
 });
+
+test('a local AI needs no key and gets one page after the other, without an origin', async () => {
+  const panel = await openPanel({ ...library, songs: saved.songs });
+  panel.choose('provider', 'ollama');
+  assert.deepEqual(['localHelp', 'keyField', 'paidHelp', 'addressField'].map((id) => panel.$(id).hidden), [false, true, true, true]);
+  const [, , third] = panel.$('localModels').querySelectorAll('button');
+  third.click();
+  assert.equal(panel.$('model').value, third.value);
+  assert.equal(panel.$('pull').textContent, `ollama pull ${third.value}`);
+  panel.$('readerForm').requestSubmit();
+  await advance(1_000);
+  assert.equal(panel.$('readerProblem').textContent, '');
+  assert.deepEqual(panel.store.readers, { provider: 'ollama', configs: { ollama: { baseUrl: 'http://localhost:11434', model: third.value, apiKey: '' } } });
+  assert.ok(panel.allowed.has('http://localhost/*'));
+  assert.deepEqual(panel.rules.get(3).action.requestHeaders, [{ header: 'origin', operation: 'remove' }]);
+  assert.match(panel.$('privacy').textContent, /go to Ollama on this computer, and to nobody else/);
+  assert.equal(panel.$('withKey').hidden, true);
+});
+
+test('follows the story with a local AI', async () => {
+  const from = { ...library, readers: readers('ollama', { baseUrl: 'http://localhost:11434', apiKey: '' }), agreed: ['localhost:11434'] };
+  const panel = await startReading({ from }, quiet, fight, quiet);
+  assert.ok(panel.rules.has(3), 'also after the browser was restarted');
+  assert.deepEqual(panel.provider.asked.map(({ names }) => names), [['page-1'], ['page-2'], ['page-3']]);
+  assert.equal(panel.shown, 'quiet morning');
+  assert.match(panel.$('usage').textContent, /requests to Ollama/);
+  panel.turnTo(2);
+  await advance(COOLDOWN + CHANGED);
+  assert.equal(panel.shown, 'open battle');
+  assert.deepEqual(panel.gemini.asked, []);
+});

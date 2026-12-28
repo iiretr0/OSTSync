@@ -33,7 +33,7 @@ To try the extension, open `chrome://extensions`, turn on **Developer mode**, cl
 | `extension/lib/director.js` | The rules for when the music changes (plain code, easy to test) |
 | `extension/lib/gemini.js` | Calls to Gemini: analyzing songs and reading pages |
 | `extension/lib/pages.js` | The question about manga pages and the checks on the answer, for every AI |
-| `extension/lib/providers/` | The AI providers that can read pages, and the calls to those that copy OpenAI's API |
+| `extension/lib/providers/` | The AI providers that can read pages, and the calls to those that copy OpenAI's API, and to Ollama on the reader's computer |
 | `extension/lib/handover.js` | What moves between the panel and the player window |
 | `extension/lib/access.js` | Works out which sites to ask access for |
 | `extension/lib/folders.js` | The folders: one for each playlist, and where imported songs go |

@@ -25,13 +25,14 @@ const DIRECTIONS = {
   vertical: 'The images are cut from a vertical strip, read from top to bottom. A scene may start in one image and end in the next.',
 };
 
+/** The music parts, numbered. Each title is written once, above its parts: with a long playlist this list is most of the request. */
+export const listParts = (options) => options.map((o, i) => {
+  const heading = o.videoId === options[i - 1]?.videoId ? '' : `"${o.title}"\n`;
+  return `${heading}${i}. ${o.part.feeling}, energy ${o.part.energy}`;
+}).join('\n');
+
 /** The question sent after `count` page images. `options` come from listOptions(), `direction` from findPages(). */
 export function pagesPrompt({ count, options, currentIndex = -1, previousMood = '', direction = '' }) {
-  // Each title is written once, above its parts: with a long playlist this list is most of the request.
-  const list = options.map((o, i) => {
-    const heading = o.videoId === options[i - 1]?.videoId ? '' : `"${o.title}"\n`;
-    return `${heading}${i}. ${o.part.feeling}, energy ${o.part.energy}`;
-  }).join('\n');
   return `You choose background music for someone reading a comic (manga, manhwa, manhua, webtoon or other).
 Above are ${count} page image(s) in reading order. One image may show two facing pages.
 ${DIRECTIONS[direction] ?? ''}
@@ -41,7 +42,7 @@ Keep the same part from page to page unless the mood clearly changes.
 ${previousMood ? `The page before these felt: ${previousMood}.` : ''}
 ${currentIndex >= 0 ? `Part ${currentIndex} is playing now.` : ''}
 Music parts, listed under their song's title, with energy from 1 to 10:
-${list}`;
+${listParts(options)}`;
 }
 
 /** The answers, one per page. Throws when they cannot be used, naming who answered. */
@@ -51,3 +52,8 @@ export function checkPages(data, count, options, who) {
   if (pages.some((page) => !options[page?.choice] || !(page.energy >= 1 && page.energy <= 10))) throw new Error(`${who} chose a part that does not exist.`);
   return pages.map(({ mood, energy, choice }) => ({ mood: String(mood), energy, choice }));
 }
+
+// To find out whether a model sees pictures, it is shown one of a number.
+export const VISION_QUESTION = 'Which number does this picture show? Answer only with JSON like {"number":0}. If you see no picture, answer {"number":-1}.';
+export const NUMBER_SCHEMA = { type: 'object', properties: { number: { type: 'integer' } }, required: ['number'] };
+export const cannotSee = (model) => `The model “${model}” cannot see pictures. Choose one with image input (“vision”).`;

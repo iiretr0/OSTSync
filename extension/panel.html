@@ -89,17 +89,32 @@
       <fieldset id="readerFields">
         <label>Provider <select id="provider"></select></label>
         <div id="ownKey" hidden>
+          <div id="localHelp" hidden>
+            <p>An AI on your own computer reads the pages. It’s free, and no page leaves the computer. Songs are still analyzed by Gemini.</p>
+            <ol>
+              <li>Choose a model that your computer can run:
+                <ul id="localModels"></ul>
+              </li>
+              <li>Install <a href="https://ollama.com/download" target="_blank">Ollama</a> and open it.</li>
+              <li>Run this in Terminal (Mac, Linux) or PowerShell (Windows), and wait for the download:
+                <span class="command"><code id="pull"></code><button id="copyPull" type="button">Copy</button></span>
+              </li>
+              <li>Press <b>Test and save</b>. Loading the model can take a minute.</li>
+            </ol>
+          </div>
           <label id="addressField">Address <input id="address" type="url" placeholder="https://api.example.com/v1" autocomplete="off" spellcheck="false"></label>
           <label>Model <input id="model" placeholder="A model that sees images" autocomplete="off" spellcheck="false"></label>
-          <label>API key <input id="readerKey" type="password" autocomplete="off"></label>
+          <label id="keyField">API key <input id="readerKey" type="password" autocomplete="off"></label>
           <div class="actions">
             <button id="saveReader">Test and save</button>
             <button id="forgetReader" type="button">Forget this provider</button>
           </div>
           <p id="readerProblem" class="problem" role="alert"></p>
           <p>The test sends one small made-up picture, to check that the model can see images.</p>
-          <p>You use your own key, and the provider may charge you for every page. Free quotas are set by the provider and can change, so check its prices and limits first.</p>
-          <p>The key is kept in this browser, not encrypted, and sent only to this provider.</p>
+          <div id="paidHelp">
+            <p>You use your own key, and the provider may charge you for every page. Free quotas are set by the provider and can change, so check its prices and limits first.</p>
+            <p>The key is kept in this browser, not encrypted, and sent only to this provider.</p>
+          </div>
         </div>
       </fieldset>
     </form>
@@ -107,7 +122,7 @@
   <details id="privacy" class="settings">
     <summary>What leaves this browser</summary>
     <ul>
-      <li><b>Manga pages:</b> while you read, small pictures of the page in view and up to 3 upcoming pages go to <span id="pagesGoTo">Google’s Gemini</span>, using your key. Your songs’ titles and the feelings of their parts go along.</li>
+      <li><b>Manga pages:</b> while you read, small pictures of the page in view and up to 3 upcoming pages go to <span id="pagesGoTo">Google’s Gemini</span><span id="withKey">, using your key</span>. Your songs’ titles and the feelings of their parts go along.</li>
       <li><b>Songs:</b> to analyze a song, its YouTube link goes to Gemini.</li>
       <li><b>YouTube:</b> the player at the top is YouTube’s own, so YouTube sees what you play. By playing music here you agree to <a href="https://www.youtube.com/t/terms" target="_blank">YouTube’s Terms of Service</a>. <a href="https://policies.google.com/privacy" target="_blank">Google’s Privacy Policy</a> covers what YouTube does with it.</li>
       <li><b>Google’s free tier:</b> Google may use what is sent to improve its products.</li>

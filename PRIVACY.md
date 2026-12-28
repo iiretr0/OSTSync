@@ -8,7 +8,7 @@ OSTSync is a free browser extension that plays the part of your own YouTube play
 
 | What | To | When |
 |---|---|---|
-| Small pictures of the manga page in view and up to 3 upcoming pages, the titles of your songs, the feelings of their parts, and the mood of the page before | The AI provider you use for page reading: Google Gemini, or another one that you set up yourself | While you read with **Follow the story**, after you pressed **Start reading** |
+| Small pictures of the manga page in view and up to 3 upcoming pages, the titles of your songs, the feelings of their parts, and the mood of the page before | The AI provider you use for page reading: Google Gemini, or another one that you set up yourself. With **Local AI (Ollama)**, they go only to Ollama on your own computer | While you read with **Follow the story**, after you pressed **Start reading** |
 | The YouTube link and length of a song | Google Gemini | When you press **Analyze songs** or **Analyze again** |
 | Your API key | Only the provider it belongs to | With each request to that provider |
 | What you play, and what YouTube's player collects itself | YouTube | When the panel is open, because it holds YouTube's own player |
@@ -28,6 +28,7 @@ Your songs and their parts, folders, settings and API keys are saved in the exte
 - OSTSync uses YouTube's embedded player and YouTube API Services. By playing music you agree to [YouTube's Terms of Service](https://www.youtube.com/t/terms). [Google's Privacy Policy](https://policies.google.com/privacy) covers what Google does with the data. YouTube's player may use cookies and similar technology, and may show ads.
 - For Gemini, the [Gemini API terms](https://ai.google.dev/gemini-api/terms) apply. On the free tier, Google may use what is sent to improve its products.
 - If you choose another provider for page reading, its own terms and privacy policy apply.
+- **Local AI (Ollama)** is a program that you install on your own computer. OSTSync sends it pages at `localhost` and refuses the models that Ollama runs on its own servers.
 
 OSTSync does not sell data, and does not use it for ads or for anything other than choosing and playing music.
 

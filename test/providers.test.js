@@ -173,3 +173,80 @@ test('every known provider has a safe address and a model, and Gemini is the def
   const config = { baseUrl: 'https://ai.example:8443/v1', model: 'm', apiKey: '' };
   assert.equal(chooseReader({ provider: 'custom', configs: { custom: config } }).name, 'ai.example:8443');
 });
+
+// --- An AI on the reader's own computer ---
+
+/** Ollama's replies, one per request to its chat. `about` is what it says about the model. */
+function setUpLocal(...replies) {
+  const sent = [];
+  const about = { capabilities: ['completion', 'vision'] };
+  const args = {
+    images: ['a'], options,
+    fetchImpl: async (url, { headers, body }) => {
+      sent.push({ url, headers, body: JSON.parse(body) });
+      if (url.endsWith('/api/show')) return Response.json(about);
+      const reply = replies.length > 1 ? replies.shift() : replies[0];
+      if (reply instanceof Error) throw reply;
+      return reply.clone();
+    },
+  };
+  const reader = chooseReader({ provider: 'ollama', configs: { ollama: { baseUrl: PROVIDERS.ollama.baseUrl, model: 'm', apiKey: '' } } });
+  return { reader, args, sent, about };
+}
+const local = (value) => Response.json({ message: { content: JSON.stringify(value) }, done: true });
+
+test('reads one page with a local AI, and lists the songs first so that they are read only once', async () => {
+  const { reader, args, sent } = setUpLocal(local({ pages: [page(1, 8)] }));
+  assert.deepEqual([reader.local, reader.maxImages, reader.ready], [true, 1, true]);
+  assert.deepEqual((await reader.readPages(args)).pages, [page(1, 8)]);
+  await reader.readPages({ ...args, currentIndex: 1, direction: 'rtl' });
+  const [first, second] = sent.map(({ body }) => body);
+  assert.equal(sent[0].url, 'http://localhost:11434/api/chat');
+  assert.ok(!('Authorization' in sent[0].headers));
+  assert.deepEqual([first.stream, first.think], [false, false]);
+  assert.deepEqual(first.messages[1].images, ['a']);
+  assert.match(first.messages[0].content, /0\. calm, energy 2/);
+  assert.deepEqual(second.messages[0], first.messages[0]);
+  assert.match(second.messages[1].content, /right to left[\s\S]*Part 1 \(battle\) is playing/);
+  const { pages } = first.format.properties;
+  assert.deepEqual([pages.minItems, pages.maxItems, pages.items.properties.choice.maximum], [1, 1, options.length - 1]);
+});
+
+test('makes room for a long list of songs', async () => {
+  const { reader, args, sent } = setUpLocal(local({ pages: [page(0, 2)] }));
+  await reader.readPages(args);
+  await reader.readPages({ ...args, options: Array.from({ length: 1000 }, () => options[0]) });
+  const [short, long] = sent.map(({ body }) => body.options.num_ctx);
+  assert.ok(long > short);
+});
+
+test('a part that is nothing like the page gives way to the closest one', async () => {
+  const read = async (answer) => { const { reader, args } = setUpLocal(local({ pages: [answer] })); return (await reader.readPages(args)).pages[0].choice; };
+  assert.equal(await read(page(0, 10)), 1);
+  assert.equal(await read(page(1, 1)), 0);
+  assert.equal(await read(page(0, 5)), 0, 'close enough');
+});
+
+test('explains what is wrong with a local AI', async () => {
+  for (const [reply, problem] of [
+    [new TypeError('Failed to fetch'), /does not answer on this computer/],
+    [new DOMException('late', 'TimeoutError'), /did not answer in 120s/],
+    [Response.json({ error: "model 'm' not found" }, { status: 404 }), /ollama pull m/],
+    [new Response('', { status: 403 }), /refuses this extension/],
+    [Response.json({ error: 'request (9277 tokens) exceeds the available context size (4096 tokens)' }, { status: 400 }), /Choose one folder/],
+    [Response.json({ error: 'model requires more system memory' }, { status: 500 }), /error 500: model requires more system memory/],
+    [Response.json({ message: { content: 'Sorry' } }), /unreadable JSON/],
+  ]) {
+    const { reader, args } = setUpLocal(reply);
+    await assert.rejects(reader.readPages(args), problem);
+  }
+});
+
+test('refuses a local model that sees nothing, or runs on another computer', async () => {
+  const look = (reply, about) => { const { reader, args, ...rest } = setUpLocal(reply); Object.assign(rest.about, about); return reader.checkVision({ ...args, image: 'x', number: 472 }); };
+  await look(local({ number: 472 }));
+  await look(local({ number: 42 })); // small models misread digits
+  await assert.rejects(look(local({ number: 1 }), { capabilities: undefined }), /cannot see pictures/);
+  await assert.rejects(look(local({ number: 472 }), { capabilities: ['completion'] }), /cannot see pictures/);
+  await assert.rejects(look(local({ number: 472 }), { remote_host: 'https://ollama.com:443' }), /not on this computer/);
+});

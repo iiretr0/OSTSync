@@ -231,6 +231,16 @@ label.line { margin-top: 8px; font-size: 13px; }
 .actions #saveReader:hover:not(:disabled) { background: #d5dcff; }
 .settings ul { margin: 8px 0 0; padding-left: 18px; font-size: 13px; color: var(--soft); }
 .settings li + li { margin-top: 6px; }
+#localHelp ol { margin: 10px 0 0; padding-left: 18px; font-size: 13px; color: var(--soft); }
+#localModels { padding: 0; list-style: none; }
+#localModels button { display: block; width: 100%; padding: 8px 10px; border-radius: 7px; background: var(--raised); text-align: left; }
+#localModels button:hover:not(:disabled) { background: var(--line); }
+#localModels button[aria-pressed="true"] { box-shadow: inset 0 0 0 2px var(--paper); }
+#localModels span { display: block; }
+#localModels b + span { display: inline; margin-left: 8px; }
+.command { display: flex; align-items: center; gap: 8px; margin-top: 6px; padding: 4px 4px 4px 10px; border-radius: 7px; background: var(--raised); }
+.command code { flex: 1; min-width: 0; color: var(--paper); overflow-wrap: anywhere; user-select: all; }
+.command button { padding: 4px 10px; border-radius: 5px; background: var(--line); font-weight: 600; }
 .settings b { color: var(--paper); font-weight: 600; }
 .settings a { color: var(--paper); }
 .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
