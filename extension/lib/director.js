@@ -1,5 +1,6 @@
 // Rules for choosing and changing music. No browser code here, so it is easy to test.
-export const MIN_PLAY_SECONDS = 15;
+export const DEFAULT_COOLDOWN = 15; // seconds
+export const MAX_COOLDOWN = 3600;
 const BIG_ENERGY_CHANGE = 4;
 
 export function listOptions(songs) {
@@ -9,12 +10,18 @@ export function listOptions(songs) {
 export const sameOption = (a, b) => !!a && !!b && a.videoId === b.videoId && a.part.start === b.part.start;
 
 /** Avoids jumpy music: seconds until a fresh part gives way to `next`. A big change of energy never waits. */
-export function cooldownLeft(current, next, playedSeconds) {
+export function cooldownLeft(current, next, playedSeconds, cooldown = DEFAULT_COOLDOWN) {
   if (!current || Math.abs(current.part.energy - next.part.energy) >= BIG_ENERGY_CHANGE) return 0;
-  return Math.max(0, MIN_PLAY_SECONDS - playedSeconds);
+  return Math.max(0, cooldown - playedSeconds);
 }
 
-export const shouldSwitch = (current, next, playedSeconds) => !sameOption(current, next) && cooldownLeft(current, next, playedSeconds) === 0;
+/** The cooldown that the reader typed or saved, in whole seconds. Null if it is not a number. */
+export function readCooldown(value) {
+  const seconds = String(value ?? '').trim() === '' ? NaN : Number(value);
+  return Number.isFinite(seconds) ? Math.min(MAX_COOLDOWN, Math.max(0, Math.round(seconds))) : null;
+}
+
+export const shouldSwitch = (current, next, playedSeconds, cooldown) => !sameOption(current, next) && cooldownLeft(current, next, playedSeconds, cooldown) === 0;
 
 /** Moods the reader can choose by hand, as energy. */
 export const MOODS = { calm: 2, tense: 5, intense: 9 };

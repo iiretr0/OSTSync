@@ -231,6 +231,14 @@ test('a folder change also works when the page has no answer', async () => {
   assert.equal(panel.youtube.heard, FIGHT);
 });
 
+test('a chosen folder does not wait for a long cooldown', async () => {
+  const from = { ...twoFolders, cooldown: 600, folders: [{ name: 'A', ids: [CALM] }, { name: 'B', ids: [NEW] }], queue: [CALM, NEW], songs: { ...songs, [NEW]: song(NEW, [0, 60, 'slow dawn', 3]) } };
+  const panel = await startReading({ from }, quiet);
+  panel.choose('folder', 'B');
+  await advance(2 * CHANGED);
+  assert.equal(panel.youtube.heard, NEW);
+});
+
 test('keeps the music when a folder is chosen while it is kept', async () => {
   const panel = await startReading({ from: twoFolders }, quiet);
   panel.choose('mode', 'keep');
@@ -344,6 +352,37 @@ test('waits before a small change, and then makes it without another page turn',
   await advance(COOLDOWN + CHANGED);
   assert.equal(panel.shown, 'warm evening');
   assert.equal(panel.youtube.starts.at(-1).time, 90);
+});
+
+test('waits as long as the cooldown that was saved', async () => {
+  const panel = await startReading({ from: { ...saved, cooldown: 60 } }, quiet, warm);
+  assert.equal(panel.$('cooldown').value, '60');
+  panel.turnTo(2);
+  await advance(45_000);
+  assert.equal(panel.shown, 'quiet morning');
+  await advance(15_000 + CHANGED);
+  assert.equal(panel.shown, 'warm evening');
+});
+
+test('a new cooldown counts at once, also for a change that is waiting', async () => {
+  const panel = await startReading(quiet, warm);
+  panel.turnTo(2);
+  await advance(1_000);
+  panel.choose('cooldown', '40');
+  await advance(25_000);
+  assert.equal(panel.shown, 'quiet morning', 'the old cooldown is over, the new one is not');
+  panel.choose('cooldown', '0');
+  await advance(CHANGED);
+  assert.equal(panel.shown, 'warm evening');
+  assert.equal(panel.store.cooldown, 0);
+});
+
+test('keeps the cooldown when what is typed is not a number', async () => {
+  const panel = await openPanel({ ...saved, cooldown: 30 });
+  panel.choose('cooldown', '');
+  await advance(100);
+  assert.equal(panel.$('cooldown').value, '30');
+  assert.equal(panel.store.cooldown, 30);
 });
 
 test('forgets a planned change when the reader turns back first', async () => {
