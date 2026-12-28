@@ -50,7 +50,7 @@ button:disabled { cursor: default; }
   padding: 20px 16px 16px;
   color: var(--ink);
   background: var(--tone, var(--energy-6));
-  transition: background-color .8s; /* as long as the music's fade */
+  transition: background-color 2s; /* as long as the music takes to fade out */
 }
 /* Screentone, the printed dots that shade manga. They grow with the energy. */
 #stage::before {
