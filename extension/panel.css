@@ -128,10 +128,27 @@ h2 { flex: 1; font-size: 18px; font-weight: 750; letter-spacing: -.02em; }
 #analyze:hover:not(:disabled) { background: #ffe7a8; }
 #analyze:disabled { background: var(--raised); color: var(--soft); }
 
-#songs { list-style: none; margin: 8px 0 0; padding: 0; }
+#songs, .songs { list-style: none; margin: 8px 0 0; padding: 0; }
 #songs:empty::before { content: 'Your playlist will show up here, split into calm and intense parts.'; display: block; padding: 8px 0; color: var(--soft); }
-#songs > li { padding: 12px 0; overflow-wrap: anywhere; }
-#songs > li + li { border-top: 1px solid var(--line); }
+#songs .songs > li { padding: 12px 0; overflow-wrap: anywhere; }
+#songs .songs > li + li { border-top: 1px solid var(--line); }
+/* A folder: its name and actions, then its songs along a line. */
+.folder { padding: 10px 0; overflow-wrap: anywhere; }
+.folder + .folder { border-top: 1px solid var(--line); }
+#songs .folderName { display: grid; grid-template-columns: auto 1fr; column-gap: 8px; }
+.folderName::before { content: ''; align-self: center; width: 7px; height: 7px; margin: 0 4px 0 2px; border: solid var(--soft); border-width: 0 2px 2px 0; rotate: -45deg; }
+details[open] > .folderName::before { rotate: 45deg; }
+.folderName span { min-width: 0; font-size: 16px; font-weight: 700; line-height: 1.3; }
+.folderName small { grid-column: 2; font-size: 12.5px; color: var(--soft); }
+.folderName:hover span { text-decoration: underline; text-decoration-color: var(--soft); text-underline-offset: 3px; }
+.folder .songs { margin: 2px 0 0 5px; padding-left: 14px; border-left: 2px solid var(--line); }
+.folder > details > .songActions { margin: 4px 0 4px 21px; }
+.renameField { margin: 2px 0 8px; }
+.renameField button + button { margin-left: 4px; background: var(--line); color: var(--paper); }
+.renameField button + button:hover:not(:disabled) { background: #434e94; }
+.move { min-width: 0; max-width: 92px; margin-left: auto; border: 0; background: none; color: var(--soft); font: inherit; font-size: 13px; cursor: pointer; }
+.move:disabled { opacity: .45; cursor: default; }
+.move option { background: var(--raised); color: var(--paper); }
 .name { display: block; font-size: 15px; font-weight: 600; line-height: 1.3; }
 .note { margin-top: 2px; font-size: 13px; color: var(--soft); }
 .note:empty { display: none; }

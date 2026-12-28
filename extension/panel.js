@@ -1,5 +1,6 @@
 import { ALL_SITES, imageSites, siteName, sitePattern } from './lib/access.js';
 import { MIN_PLAY_SECONDS, MOODS, afterEnd, closestPart, cooldownLeft, listOptions, pagesToRead, playableChoice, sameOption } from './lib/director.js';
+import { MAX_NAME, addPlaylist, addSongs, findFolder, foldersOf, freeName, moveSong, nameProblem, openFolders, placeImported, playlistTitle, renameFolder, songList, LOOSE } from './lib/folders.js';
 import { chooseSource, joinFrames } from './lib/frames.js';
 import { MODELS, analyzeWithGemini } from './lib/gemini.js';
 import { packState } from './lib/handover.js';
@@ -22,7 +23,10 @@ const player = new Player();
 let apiKey = ''; // for Gemini
 let readers = {}; // { provider, configs }: who reads the pages, and what was saved for each provider but Gemini
 let testing = false; // whether a provider is being tested
-let queue = [];  // video IDs in playlist order
+let queue = [];  // video IDs of all songs, in the order they were added
+let folders = []; // { name, list, ids }, one for each playlist. Together they hold the songs in `queue`
+let folder = ''; // the name of the folder to play from, or '' for all of them
+let renaming = ''; // the name of the folder that is being renamed
 let songs = {};  // video ID -> { title, duration, parts, skipped, error }. `skipped` says why YouTube refused it
 let analyzing = false;
 let reading = null; // { tabId, windowId, origin, page, applied, cache, failed, busy, mood }
@@ -30,18 +34,23 @@ let current = null; // the option chosen last
 let since = 0;
 let mode = 'follow'; // 'follow' the story, 'keep' this music, or one of MOODS. Only 'follow' sends pages.
 let failedOption = null; // what YouTube did not start
-let editing = null; // { id, draft }: the song whose parts are being edited
+let editing = null; // { id, place, draft }: the song whose parts are being edited, and the folder where that was started
 let layout = 'auto'; // one of LAYOUTS
 let moved = null; // what the other page handed over, until it plays here
 let agreed = []; // the sites of the AI providers that the reader has agreed to send something to
 let afterNotice = null; // what to do once they have
 const opened = new Map(); // video ID -> whether the reader opened or closed its parts
-const rows = new Map(); // video ID -> its drawn row, and what the row was drawn from
+const openedFolders = new Map(); // folder name -> whether the reader opened or closed it
+const rows = new Map(); // folder name and video ID -> the song's drawn row, and what the row was drawn from
+const folderRows = new Map(); // folder name -> the same, for the folder around its songs
+const rowKey = (place, id) => `${place}\n${id}`;
+const editedRow = () => rows.get(rowKey(editing.place, editing.id)).li;
 
 const pageReader = () => chooseReader(readers, apiKey);
-const save = () => chrome.storage.local.set({ queue, songs });
-const ready = () => queue.map((id) => songs[id]).filter(isPlayable);
-const unfinished = () => queue.filter((id) => !songs[id]?.parts && !songs[id]?.skipped);
+const save = () => chrome.storage.local.set({ queue, songs, folders, folder });
+const playable = (ids) => ids.map((id) => songs[id]).filter(isPlayable);
+const ready = () => playable(findFolder(folders, folder)?.ids ?? queue);
+const unfinished = (ids = queue) => ids.filter((id) => !songs[id]?.parts && !songs[id]?.skipped);
 
 const el = (tag, values) => Object.assign(document.createElement(tag), values);
 const setTone = (element, energy) => element.style.setProperty('--tone', `var(--energy-${energy})`);
@@ -72,7 +81,7 @@ function renderStage() {
   fillStrip($('score'), videoId, songs[videoId]?.parts ?? [part]);
 }
 
-function drawSong(id, open) {
+function drawSong(id, open, place) {
   const song = songs[id] ?? {};
   const li = document.createElement('li');
   const name = el('span', { className: 'name', textContent: song.title ?? id });
@@ -107,9 +116,9 @@ function drawSong(id, open) {
     again.textContent = 'Replace your changes? Click again';
   };
   again.onblur = () => { again.classList.remove('asking'); again.textContent = 'Analyze again'; };
-  const edit = el('button', { className: 'quiet edit', textContent: 'Edit parts', disabled: analyzing || !!reading, onclick: () => startEditing(id) });
+  const edit = el('button', { className: 'quiet edit', textContent: 'Edit parts', disabled: analyzing || !!reading, onclick: () => startEditing(id, place) });
   const actions = el('div', { className: 'songActions' });
-  actions.append(edit, again);
+  actions.append(edit, again, drawMove(id, place));
   list.append(actions);
   details.append(summary, list);
   li.append(details);
@@ -224,19 +233,39 @@ function drawEditor({ id, draft }) {
   return li;
 }
 
-function startEditing(id) {
+/** A menu that moves a song to another folder, or to a new one. */
+function drawMove(id, place) {
+  const move = el('select', { className: 'move', disabled: analyzing || !!reading });
+  move.setAttribute('aria-label', `Move “${songs[id].title ?? id}” to another folder`);
+  move.append(el('option', { value: '', textContent: 'Move to…' }),
+    ...folders.filter(({ name }) => name !== place).map(({ name }) => el('option', { value: name, textContent: name })),
+    el('option', { value: '\n', textContent: 'New folder…' })); // no folder can have this name
+  move.onchange = async () => {
+    const to = move.value === '\n' ? freeName(folders, 'New folder') : move.value;
+    const isNew = move.value === '\n';
+    move.value = '';
+    if (!to || mustFinishEditing()) return;
+    openedFolders.set(to, true);
+    await setFolders(moveSong(folders, id, place, to));
+    say(`Moved to “${to}”.`);
+    if (isNew) startRenaming(to);
+  };
+  return move;
+}
+
+function startEditing(id, place) {
   if (mustFinishEditing()) return;
-  editing = { id, draft: songs[id].parts.map((part) => ({ ...part, start: timeText(part.start), end: timeText(part.end) })) };
+  editing = { id, place, draft: songs[id].parts.map((part) => ({ ...part, start: timeText(part.start), end: timeText(part.end) })) };
   opened.set(id, true);
   render();
-  rows.get(id).li.querySelector('input').focus();
+  editedRow().querySelector('input').focus();
 }
 
 /** Shows the edited song with other parts, and goes on in the feeling of the one at `focus`. */
 function changeParts(draft, focus, message) {
   editing = { ...editing, draft };
   render();
-  const card = rows.get(editing.id).li.querySelectorAll('fieldset')[focus];
+  const card = editedRow().querySelectorAll('fieldset')[focus];
   card.querySelector('.feelingInput').focus({ preventScroll: true });
   card.scrollIntoView({ block: 'center' }); // not under the video, which stays at the top
   say(message);
@@ -250,12 +279,12 @@ function addPart(parts) {
 }
 
 async function stopEditing(message) {
-  const { id } = editing;
+  const { id, place } = editing;
   editing = null;
   const playing = current?.videoId === id; // it plays with the times from before
   if (playing) current = null;
   render();
-  rows.get(id)?.li.querySelector('.edit')?.focus();
+  rows.get(rowKey(place, id))?.li.querySelector('.edit')?.focus();
   say(message);
   if (playing) await player.stop();
 }
@@ -264,21 +293,172 @@ async function stopEditing(message) {
 function mustFinishEditing() {
   if (!editing) return false;
   say(`Save or cancel your changes to “${songs[editing.id].title ?? editing.id}” first.`);
-  rows.get(editing.id)?.li.scrollIntoView({ block: 'center' });
+  openedFolders.set(editing.place, true);
+  render();
+  editedRow().scrollIntoView({ block: 'center' });
   return true;
 }
 
 /** The song's row, drawn again only when something it shows has changed. Songs are replaced, never edited. */
-function songRow(id) {
+function songRow(id, place) {
   const playing = current?.videoId === id ? current.part.start : null;
   const open = opened.get(id) ?? (playing !== null || queue.length === 1);
-  const from = editing?.id === id ? [editing] : [songs[id], playing, open, analyzing, !!reading];
-  const row = rows.get(id);
+  const edited = editing?.id === id && editing.place === place;
+  const from = edited ? [editing] : [songs[id], playing, open, analyzing, !!reading, folders];
+  const row = rows.get(rowKey(place, id));
   if (row?.from.every((value, i) => value === from[i])) return row.li;
-  const li = editing?.id === id ? drawEditor(editing) : drawSong(id, open);
-  rows.set(id, { from, li });
+  const li = edited ? drawEditor(editing) : drawSong(id, open, place);
+  rows.set(rowKey(place, id), { from, li });
   return li;
 }
+
+/** Puts these rows in a list, and leaves the ones that are already in place alone. */
+function fillList(list, drawn) {
+  const shown = list.children;
+  if (drawn.length !== shown.length) list.replaceChildren(...drawn);
+  else drawn.forEach((li, i) => { if (shown[i] !== li) shown[i].replaceWith(li); });
+}
+
+/** A folder with its songs. Only its own line is drawn again when that changes. */
+function folderRow({ name, ids }) {
+  const open = openedFolders.get(name) ?? (folders.length === 1 || name === folder);
+  const left = unfinished(ids).length;
+  const from = [ids.length, left, open, name === folder, renaming === name, folders.length, analyzing, !!reading, player.ready];
+  let row = folderRows.get(name);
+  if (!row?.from.every((value, i) => value === from[i])) {
+    const list = row?.list ?? el('ul', { className: 'songs' });
+    row = { from, list, li: drawFolder({ name, ids, open, left }, list) };
+    folderRows.set(name, row);
+  }
+  fillList(row.list, ids.map((id) => songRow(id, name)));
+  return row.li;
+}
+
+function drawFolder({ name, ids, open, left }, list) {
+  const li = el('li', { className: 'folder' });
+  const busy = analyzing || !!reading;
+  if (renaming === name) {
+    li.append(drawRename(name), list);
+    return li;
+  }
+  const details = el('details', { open });
+  const summary = el('summary', { className: 'folderName', onclick: () => openedFolders.set(name, !details.open) });
+  const chosen = name === folder && folders.length > 1;
+  summary.append(el('span', { textContent: name }), el('small', { textContent: `${plural(ids.length, 'song')}${left ? `, ${left} not analyzed` : ''}${chosen ? ', chosen' : ''}` }));
+  const actions = el('div', { className: 'songActions' });
+  if (left && folders.length > 1) actions.append(el('button', { className: 'quiet', textContent: `Analyze ${left}`, disabled: busy || !player.ready, onclick: () => analyze(unfinished(ids)) }));
+  actions.append(el('button', { className: 'quiet rename', textContent: 'Rename', disabled: busy, onclick: () => startRenaming(name) }));
+  const remove = el('button', { className: 'quiet', disabled: busy });
+  askFirst(remove, 'Remove', 'Remove this folder? Click again', () => removeFolder(name));
+  actions.append(remove);
+  details.append(summary, actions, list);
+  li.append(details);
+  return li;
+}
+
+function drawRename(name) {
+  const form = el('form', { className: 'field renameField' });
+  const input = el('input', { value: name, maxLength: MAX_NAME });
+  input.setAttribute('aria-label', 'Folder name');
+  input.onkeydown = (event) => { if (event.key === 'Escape') stopRenaming(name); };
+  form.append(input, el('button', { textContent: 'Save' }), el('button', { type: 'button', textContent: 'Cancel', onclick: () => stopRenaming(name) }));
+  form.onsubmit = async (event) => {
+    event.preventDefault();
+    const problem = nameProblem(folders, name, input.value);
+    if (problem) return say(problem);
+    if (mustFinishEditing()) return;
+    const at = folders.findIndex((other) => other.name === name);
+    const renamed = renameFolder(folders, name, input.value);
+    const now = renamed[at].name;
+    openedFolders.set(now, true);
+    if (folder === name) folder = now;
+    renaming = '';
+    await setFolders(renamed);
+    say(`The folder is now called “${now}”.`);
+    folderRows.get(now)?.li.querySelector('.rename')?.focus();
+  };
+  return form;
+}
+
+function startRenaming(name) {
+  if (mustFinishEditing()) return;
+  renaming = name;
+  render();
+  const input = folderRows.get(name).li.querySelector('.renameField input');
+  input.focus();
+  input.select();
+}
+
+function stopRenaming(name) {
+  renaming = '';
+  render();
+  folderRows.get(name)?.li.querySelector('.rename')?.focus();
+}
+
+/** A button that only asks at the first click, and acts at the second. */
+function askFirst(button, text, question, act) {
+  const ask = (asking) => { button.textContent = asking ? question : text; button.classList.toggle('asking', asking); };
+  button.onblur = () => ask(false);
+  button.onclick = () => {
+    if (!button.classList.contains('asking')) return ask(true);
+    ask(false);
+    act();
+  };
+  ask(false);
+}
+
+/** Changes the folders, and with them the list of songs. */
+async function setFolders(next) {
+  folders = next;
+  queue = songList(folders, queue);
+  if (!findFolder(folders, folder)) folder = '';
+  await save();
+  render();
+}
+
+async function removeFolder(name) {
+  if (mustFinishEditing()) return;
+  await setFolders(folders.filter((other) => other.name !== name));
+  say(`“${name}” removed. Saved analyses are kept.`);
+  if (!current || queue.includes(current.videoId)) return;
+  current = null;
+  render();
+  await player.stop();
+}
+
+/** The menu with the folder to play from. While reading, folders with nothing to play cannot be chosen. */
+function showFolders() {
+  $('folderChoice').hidden = folders.length < 2;
+  $('folder').disabled = analyzing;
+  const options = [{ value: '', textContent: 'All folders', disabled: false }, ...folders.map(({ name, ids }) => {
+    const empty = !playable(ids).length;
+    return { value: name, textContent: empty ? `${name} (nothing to play yet)` : name, disabled: empty && !!reading && name !== folder };
+  })];
+  const drawn = JSON.stringify(options);
+  if (drawn !== $('folder').dataset.drawn) { // the menu may be open, so it is left alone when nothing changed
+    $('folder').replaceChildren(...options.map((values) => el('option', values)));
+    $('folder').dataset.drawn = drawn;
+  }
+  $('folder').value = folder;
+}
+
+$('folder').onchange = () => {
+  folder = $('folder').value;
+  save();
+  render();
+  if (!ready().length) return say(`Nothing in “${folder}” can be played yet. Analyze its songs first.`);
+  say(`${current ? 'From the next change, music' : 'Music'} comes from ${folder ? `“${folder}”` : 'all folders'}.`);
+  if (mode in MOODS) return applyMode();
+  if (!reading || mode !== 'follow') return;
+  const options = listOptions(ready());
+  if (options.some((option) => sameOption(option, current))) return;
+  since = 0; // the reader asked for other music, so it does not wait
+  reading.applied = false;
+  if (reading.page) applyPage(reading);
+  if (options.some((option) => sameOption(option, current))) return;
+  const option = closestPart(options, reading.energy ?? current?.part.energy); // this page has no answer yet
+  if (option) playOption(option);
+};
 
 function render() {
   renderStage();
@@ -296,10 +476,8 @@ function render() {
   showSaved();
   showUsage();
   showState();
-  const drawn = queue.map(songRow);
-  const shown = $('songs').children;
-  if (drawn.length !== shown.length) $('songs').replaceChildren(...drawn);
-  else drawn.forEach((li, i) => { if (shown[i] !== li) shown[i].replaceWith(li); });
+  showFolders();
+  fillList($('songs'), folders.map(folderRow));
 }
 
 async function playOption(option, from) {
@@ -423,11 +601,22 @@ $('load').onsubmit = async (event) => {
   if (list) current = null; // reading a playlist takes the player. A single video only joins the list.
   try {
     say('Reading the playlist…');
-    const ids = list ? await player.readPlaylist(list) : [video];
-    queue = [...new Set([...queue, ...ids])];
+    let name = LOOSE;
+    let ids = [video];
+    let next;
+    if (list) {
+      const asked = playlistTitle(list);
+      ids = await player.readPlaylist(list);
+      const title = await asked;
+      ({ name, folders: next } = addPlaylist(folders, { list, title, ids }));
+    } else if (queue.includes(video)) {
+      [name] = foldersOf(folders, video);
+      next = folders;
+    } else next = addSongs(folders, LOOSE, ids);
     $('link').value = '';
-    await save();
-    say(`${ids.length} song${ids.length === 1 ? '' : 's'} added. Next: Analyze songs.`);
+    openedFolders.set(name, true);
+    await setFolders(next);
+    say(`${plural(ids.length, 'song')} added to “${name}”.${unfinished(ids).length ? ' Next: Analyze songs.' : ''}`);
   } catch (error) { say(error.message); }
   render();
 };
@@ -486,7 +675,7 @@ async function analyze(ids) {
 }
 
 $('export').onclick = () => {
-  const analyzed = queue.map((id) => songs[id]).filter((song) => song?.parts); // skipped songs too
+  const analyzed = queue.map((id) => songs[id]).filter((song) => song?.parts).map((song) => ({ ...song, folders: foldersOf(folders, song.videoId) })); // skipped songs too
   const blob = new Blob([JSON.stringify(analyzed, null, 2)], { type: 'application/json' });
   const link = Object.assign(document.createElement('a'), { href: URL.createObjectURL(blob), download: 'ostsync-songs.json' });
   link.click();
@@ -495,16 +684,24 @@ $('export').onclick = () => {
 $('import').onclick = () => { if (!mustFinishEditing()) $('files').click(); };
 $('files').onchange = async () => {
   try {
-    const imported = (await Promise.all([...$('files').files].map(async (file) => importSongs(await file.text())))).flat();
-    for (const song of imported) songs[song.videoId] = song;
-    queue = [...new Set([...queue, ...imported.map((song) => song.videoId)])];
-    await save();
-    say(`Imported ${imported.length} song${imported.length === 1 ? '' : 's'}.`);
+    const files = await Promise.all([...$('files').files].map(async (file) => ({ name: file.name, songs: importSongs(await file.text()) })));
+    const imported = files.flatMap((file) => file.songs);
+    for (const { folders: names, ...song } of imported) songs[song.videoId] = song;
+    await setFolders(files.reduce((placed, file) => placeImported(placed, file.songs, file.name), folders));
+    const places = [...new Set(imported.flatMap(({ videoId }) => foldersOf(folders, videoId)))];
+    say(`Imported ${plural(imported.length, 'song')}${places.length === 1 ? ` into “${places[0]}”` : places.length ? ` into ${places.length} folders` : ''}.`);
   } catch (error) { say(`Import failed: ${error.message}`); }
   $('files').value = '';
   render();
 };
-$('clear').onclick = async () => { if (mustFinishEditing()) return; queue = []; await player.stop(); current = null; await save(); say('List cleared. Saved analyses are kept.'); render(); };
+askFirst($('clear'), 'Clear', 'Clear all folders? Click again', async () => {
+  if (mustFinishEditing()) return;
+  await setFolders([]);
+  current = null;
+  render();
+  say('List cleared. Saved analyses are kept.');
+  await player.stop();
+});
 
 // --- Saved data ---
 
@@ -924,7 +1121,7 @@ async function readAhead(session) {
     if (!wanted.length) break;
     try {
       const options = listOptions(ready());
-      if (!options.length) { stopReading('No playable songs are left.'); break; }
+      if (!options.length) { stopReading(folder ? `No playable songs are left in “${folder}”.` : 'No playable songs are left.'); break; }
       const ahead = wanted.filter((target) => target !== page);
       const [{ image, turned }] = await Promise.all([wanted.includes(page) ? photograph(session, page) : {}, loadAhead(session, ahead)]);
       if (session !== reading) break;
@@ -1153,8 +1350,10 @@ if (moved) {
 if (!inWindow) reportState();
 await chrome.storage.local.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' }); // keep the key away from web pages
 let noticeSeen; // saved when Gemini was the only provider
-({ apiKey = '', readers = {}, queue = [], songs = {}, noticeSeen, agreed = noticeSeen ? [PROVIDERS.gemini.site] : [], layout = 'auto' }
-  = await chrome.storage.local.get(['apiKey', 'readers', 'queue', 'songs', 'noticeSeen', 'agreed', 'layout']));
+({ apiKey = '', readers = {}, queue = [], songs = {}, folders = [], folder = '', noticeSeen, agreed = noticeSeen ? [PROVIDERS.gemini.site] : [], layout = 'auto' }
+  = await chrome.storage.local.get(['apiKey', 'readers', 'queue', 'songs', 'folders', 'folder', 'noticeSeen', 'agreed', 'layout']));
+folders = openFolders(folders, queue);
+if (!findFolder(folders, folder)) folder = '';
 if (!LAYOUTS.includes(layout)) layout = 'auto';
 $('layout').value = layout;
 const { volume = 70 } = await chrome.storage.local.get('volume');

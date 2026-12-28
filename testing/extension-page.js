@@ -135,6 +135,10 @@ export async function openPanel(saved = {}) {
   const realFetch = globalThis.realFetch ??= globalThis.fetch;
   globalThis.fetch = async (url, options) => {
     if (url.startsWith('data:')) return realFetch(url);
+    if (url.startsWith('https://www.youtube.com/oembed?')) {
+      const title = youtube.titles[new URL(new URL(url).searchParams.get('url')).searchParams.get('list')];
+      return title ? Response.json({ title }) : new Response('Bad Request', { status: 400 });
+    }
     if (url.startsWith('https://generativelanguage.googleapis.com/')) return gemini.answer(JSON.parse(options.body));
     if (url.endsWith('/chat/completions')) return provider.answer(url, options);
     if (url.startsWith('https://img.example/')) return new Response(new URL(url).pathname.slice(1));

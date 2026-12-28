@@ -14,6 +14,7 @@ export class FakeYouTube {
   duration = 200;
   errors = {};     // video ID -> error number
   playlists = {};  // list ID -> video IDs
+  titles = {};     // list ID -> the playlist's title
   starts = [];     // each time a video began to play: { videoId, time, volume }
   audible = [];    // the videos that could be heard, in order
   volume = 100;

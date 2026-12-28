@@ -87,7 +87,8 @@ export function importSongs(text) {
     });
     const analyzedAt = Number.isFinite(song.analyzedAt) ? song.analyzedAt : undefined; // older files have none
     const edited = song.edited === true || undefined;
-    return { videoId, title: String(song.title ?? videoId), duration, parts, warnings: [], model: song.model, analyzedAt, edited };
+    const folders = Array.isArray(song.folders) ? song.folders.filter((name) => typeof name === 'string' && name.trim()) : []; // older files have none
+    return { folders, videoId, title: String(song.title ?? videoId), duration, parts, warnings: [], model: song.model, analyzedAt, edited };
   });
 }
 

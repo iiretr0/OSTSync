@@ -20,7 +20,18 @@
 2. **Analyze once.** Gemini listens to each song and splits it into parts, with a feeling, an energy from 1 to 10, and whether it can loop. The result is saved, so a song is only analyzed again if you ask for it.
 3. **Read.** Open a manga page and press **Start reading**. Gemini looks at the page, picks the best part, and the extension fades to it.
 
-You can play any part by hand. If Gemini got a part wrong, open the song and press **Edit parts**: change its times, feeling, energy or whether it loops, and press **Preview** to hear it. If two moods ended up in one part, **Split** it at the time you choose. You can also **Remove** a part, or **Add** one where the song has none. **Export** and **Import** save your songs as a JSON file and load them back.
+You can play any part by hand. If Gemini got a part wrong, open the song and press **Edit parts**: change its times, feeling, energy or whether it loops, and press **Preview** to hear it. If two moods ended up in one part, **Split** it at the time you choose. You can also **Remove** a part, or **Add** one where the song has none. **Export** and **Import** save your songs and their folders as a JSON file and load them back.
+
+## Folders
+
+Each playlist you add gets its own folder, named after the playlist, so the Hunter x Hunter songs stay apart from the rest.
+
+- With two or more folders, choose one under **Folder** and the music only comes from there. **All folders** uses everything.
+- **Rename** a folder as you like. If you add the same playlist again, its new songs go into the same folder.
+- **Move to…** under an open song puts it in another folder, or in a new one. The same song can be in more than one playlist's folder, and is analyzed only once.
+- **Remove** takes a folder out of the list. The song analyses stay saved.
+- Single videos, and songs you added before there were folders, are in **My songs**. Add their playlist again to put them in a folder of their own, without analyzing them again.
+- A JSON file from before there were folders becomes a folder with the file's name. Songs you already have stay where they are.
 
 ## Install
 
