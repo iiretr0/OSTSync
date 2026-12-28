@@ -1,4 +1,4 @@
-# Manga Music Director
+# OSTSync
 
 **Manga with a soundtrack.** Paste a YouTube playlist, start reading, and the right part of the right song plays for the page in front of you: quiet when the scene is quiet, drums when the fight starts.
 
