@@ -90,7 +90,7 @@ function drawSong(id, open, place) {
   if (!song.parts) {
     const text = song.skipped ? `Skipped: ${song.skipped}` : song.error ? `Failed: ${song.error}` : song.progress ?? 'Not analyzed yet';
     li.append(name, el('div', { className: 'note', textContent: text }));
-    if (song.skipped) li.append(el('button', { className: 'quiet', textContent: 'Try again', disabled: analyzing || !!reading, onclick: () => analyze([id]) }));
+    if (song.skipped || song.error) li.append(el('button', { className: 'quiet', textContent: 'Try again', disabled: analyzing || !!reading, onclick: () => analyze([id]) }));
     return li;
   }
   const details = el('details', { open });
@@ -642,6 +642,8 @@ $('analyze').onclick = () => {
   say('Stopping after this song…');
 };
 
+const RETRY_AFTER = [60, 180]; // seconds before songs that failed for a passing reason get another turn
+
 /** Analyzes songs one by one. A song that already has parts keeps them until the new ones are there. */
 async function analyze(ids) {
   if (!player.ready || analyzing || reading || mustFinishEditing()) return;
@@ -649,44 +651,66 @@ async function analyze(ids) {
   if (needsNotice(PROVIDERS.gemini, () => analyze(ids))) return;
   analyzing = true;
   current = null;
-  let limited = false;
-  let message = 'All songs are done. Open a manga page and press Start reading.';
-  for (const [i, id] of ids.entries()) {
-    if (!analyzing) { message = 'Stopped. Finished songs are saved.'; break; }
-    const update = (values) => { songs[id] = { ...songs[id], videoId: id, error: undefined, skipped: undefined, progress: undefined, ...values }; render(); };
-    update({ progress: 'Reading its length…' });
-    say(`Analyzing. ${ids.length - i} left.`);
-    let details;
-    try {
-      details = await player.inspect(id);
-    } catch (error) {
-      update(player.unplayable ? { skipped: error.message } : { error: error.message });
-      await save();
-      continue;
+  let message = '';
+  let left = ids;
+  for (let round = 0; ; round++) {
+    const again = [];
+    for (const [i, id] of left.entries()) {
+      if (!analyzing) break;
+      say(`${round ? 'Trying again' : 'Analyzing'}. ${left.length - i} left.`);
+      const error = await analyzeSong(id, round + 1);
+      if (error?.limited) {
+        message = `Gemini's free limits are used up. Finished songs are saved. Try again in ${waitText(error.retryAfter)}.`;
+        break;
+      }
+      if (error?.temporary) again.push(id);
     }
-    try {
-      update({ ...details, progress: 'Starting…' });
-      const request = () => analyzeWithGemini({
-        videoId: id, duration: details.duration, apiKey, onProgress: (text) => update({ progress: `${text}…` }),
-      });
-      const { rawParts, usage, model } = await request().catch(async (error) => {
-        if (!(error.retryAfter <= 90)) throw error;
-        update({ progress: `Free limit reached. Continuing in ${error.retryAfter}s…` });
-        await wait(error.retryAfter * 1000);
-        return request();
-      });
-      update({ ...validateParts(rawParts, details.duration), model, usage, analyzedAt: Date.now(), edited: undefined });
-    } catch (error) {
-      update({ error: error.message });
-      if (error.limited) { limited = true; message = `Gemini's free limits are used up. Finished songs are saved. Try again in ${waitText(error.retryAfter)}.`; }
-    }
-    await save();
-    if (limited) break;
+    if (message || !analyzing || !again.length || round === RETRY_AFTER.length) break;
+    left = again;
+    await waitToRetry(plural(left.length, 'song'), RETRY_AFTER[round]);
   }
+  if (!analyzing) message = 'Stopped. Finished songs are saved.';
   analyzing = false;
   const failed = ids.filter((id) => songs[id]?.error || songs[id]?.skipped).length;
-  say(failed && message.startsWith('All') ? `Finished, but ${failed} failed. The reason is in the list.` : message);
+  say(message || (failed ? `Finished, but ${failed} failed. The reason is in the list, with a button to try again.` : 'All songs are done. Open a manga page and press Start reading.'));
   render();
+}
+
+/** Counts down, until the reader stops the analysis. */
+async function waitToRetry(what, seconds) {
+  for (const end = Date.now() + seconds * 1000; analyzing && Date.now() < end; await wait(500)) {
+    say(`${what} did not work yet. Trying again in ${Math.ceil((end - Date.now()) / 1000)}s…`);
+  }
+}
+
+/** Returns the error if it failed. `temporary` on it means that the song may work a little later. */
+async function analyzeSong(id, patience) {
+  const update = (values) => { songs[id] = { ...songs[id], videoId: id, error: undefined, skipped: undefined, progress: undefined, ...values }; render(); };
+  update({ progress: 'Reading its length…' });
+  let problem;
+  try {
+    const details = await player.inspect(id).catch((error) => {
+      throw Object.assign(error, { unplayable: player.unplayable, temporary: !player.unplayable });
+    });
+    update({ ...details, progress: 'Starting…' });
+    const request = () => analyzeWithGemini({
+      videoId: id, duration: details.duration, apiKey, patience, onProgress: (text) => update({ progress: `${text}…` }),
+    });
+    const { rawParts, usage, model } = await request().catch(async (error) => {
+      if (!(error.retryAfter <= 90)) throw error;
+      update({ progress: `Free limit reached. Continuing in ${error.retryAfter}s…` });
+      await wait(error.retryAfter * 1000);
+      return request();
+    });
+    let checked;
+    try { checked = validateParts(rawParts, details.duration); } catch (error) { throw Object.assign(error, { temporary: true }); } // another answer may be better
+    update({ ...checked, model, usage, analyzedAt: Date.now(), edited: undefined });
+  } catch (error) {
+    problem = error;
+    update(error.unplayable ? { skipped: error.message } : { error: error.message });
+  }
+  await save();
+  return problem;
 }
 
 $('export').onclick = () => {
