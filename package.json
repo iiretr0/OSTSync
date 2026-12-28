@@ -1,5 +1,5 @@
 {
-  "name": "manga-music-director",
+  "name": "ostsync",
   "private": true,
   "type": "module",
   "engines": { "node": ">=22.9" },

@@ -4,7 +4,7 @@
 // Sites turn pages in many ways: scrolling, sliding, fading, stacking, drawing. This does not follow the clicks and keys
 // that turn them, but what is on screen afterwards, so it needs no rules for single sites.
 (() => {
-  window.mangaMusicStop?.();
+  window.ostSyncStop?.();
   const SETTLE_MS = 600;
   const MAX_ITEMS = 600;
   const MIN_FRAME = 200;
@@ -188,7 +188,7 @@
       if (!box || box.width < MIN_FRAME || box.height < MIN_FRAME) continue;
       if (!inside.has(frame)) {
         inside.set(frame, { id: null });
-        frame.contentWindow?.postMessage({ mangaMusic: 'who' }, '*');
+        frame.contentWindow?.postMessage({ ostSync: 'who' }, '*');
         setTimeout(() => { const known = inside.get(frame); if (known?.id === null) { known.id = ''; changed(); } }, ANSWER_MS);
       }
       let address = null;
@@ -279,10 +279,10 @@
   }
   listen(document);
   on(window, 'load', changed);
-  const tellName = () => { if (window !== parent) parent.postMessage({ mangaMusic: 'here', id }, '*'); };
+  const tellName = () => { if (window !== parent) parent.postMessage({ ostSync: 'here', id }, '*'); };
   on(window, 'message', ({ data, source }) => {
-    if (data?.mangaMusic === 'who' && source === parent) tellName();
-    if (data?.mangaMusic !== 'here' || typeof data.id !== 'string' || !data.id) return;
+    if (data?.ostSync === 'who' && source === parent) tellName();
+    if (data?.ostSync !== 'here' || typeof data.id !== 'string' || !data.id) return;
     const frame = findAll('iframe, frame').find(({ contentWindow }) => contentWindow === source);
     if (!frame || inside.get(frame)?.id === data.id) return;
     inside.set(frame, { id: data.id });
@@ -307,7 +307,7 @@
   };
   chrome.runtime.onMessage.addListener(answer);
   const beat = setInterval(() => { if (timer === null) check(); }, BEAT_MS);
-  window.mangaMusicStop = () => { stop.abort(); observer.disconnect(); chrome.runtime.onMessage.removeListener(answer); clearTimeout(timer); clearInterval(beat); };
+  window.ostSyncStop = () => { stop.abort(); observer.disconnect(); chrome.runtime.onMessage.removeListener(answer); clearTimeout(timer); clearInterval(beat); };
   tellName();
   check();
 })();
