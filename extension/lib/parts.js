@@ -1,11 +1,14 @@
 // Song parts: parsing links and checking what the model returned.
 const END_TOLERANCE = 2; // seconds a final timestamp may overshoot through rounding
 
+/** A link as a URL, also when it was typed or copied without https://. Throws for anything else. */
+const toUrl = (text) => new URL(/^((www|m|music)\.)?(youtube\.com|youtu\.be)\//i.test(text) ? `https://${text}` : text);
+
 export function parseVideoId(input) {
   const text = String(input ?? '').trim();
   if (/^[\w-]{11}$/.test(text)) return text;
   let url;
-  try { url = new URL(text); } catch { return null; }
+  try { url = toUrl(text); } catch { return null; }
   const host = url.hostname.replace(/^(www|m|music)\./, '');
   let id = null;
   if (host === 'youtu.be') id = url.pathname.slice(1);
@@ -63,7 +66,7 @@ export function validateParts(rawParts, duration) {
 
 export function parsePlaylistId(input) {
   let url;
-  try { url = new URL(String(input ?? '').trim()); } catch { return null; }
+  try { url = toUrl(String(input ?? '').trim()); } catch { return null; }
   if (!/^((www|m|music)\.)?youtube\.com$|^youtu\.be$/.test(url.hostname)) return null;
   const id = url.searchParams.get('list') ?? '';
   // "RD..." mixes are made for one viewer and cannot be read.

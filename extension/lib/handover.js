@@ -11,9 +11,9 @@ export function resumeTime({ videoData, currentTime }, { videoId, part }) {
 export function packState({ reading, current, since, mode, info, paused }) {
   if (current?.preview) current = null; // a preview belongs to the editor
   if (!reading && !current) return null;
-  const { tabId, windowId, origin, mood, energy, requests, reused, model, problem, nextRequest } = reading ?? {};
+  const { tabId, origin, mood, energy, requests, reused, model, problem, nextRequest } = reading ?? {};
   return {
-    reading: reading && { tabId, windowId, origin, mood, energy, requests, reused, model, problem, nextRequest, cache: [...reading.cache] },
+    reading: reading && { tabId, origin, mood, energy, requests, reused, model, problem, nextRequest, cache: [...reading.cache] },
     current, since, mode, paused,
     time: current && resumeTime(info, current),
   };
