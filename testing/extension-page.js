@@ -128,9 +128,15 @@ export async function openPanel(saved = {}, address = {}) {
   const port = { postMessage: () => {}, onDisconnect: chromeEvent() };
   Object.assign(chrome.runtime, { onMessage: chromeEvent(), sendMessage: async () => {}, connect: () => port });
   chrome.windows = { getCurrent: async () => ({ id: 1 }), getLastFocused: async () => ({ id: 1 }), onFocusChanged: chromeEvent() };
-  chrome.storage = { session: { get: async () => ({}), set: async () => {}, remove: async () => {} }, local: {
+  const storageChanged = chromeEvent();
+  chrome.storage = { onChanged: storageChanged, session: { get: async () => ({}), set: async () => {}, remove: async () => {} }, local: {
     get: async (keys) => structuredClone(Object.fromEntries([keys].flat().filter((key) => key in store).map((key) => [key, store[key]]))),
-    set: async (values) => { Object.assign(store, JSON.parse(JSON.stringify(values))); },
+    set: async (values) => {
+      const next = JSON.parse(JSON.stringify(values));
+      const changes = Object.fromEntries(Object.entries(next).filter(([key, value]) => JSON.stringify(value) !== JSON.stringify(store[key])).map(([key, newValue]) => [key, { newValue }]));
+      Object.assign(store, next);
+      storageChanged.emit(structuredClone(changes), 'local'); // also to the page that saved it
+    },
     setAccessLevel: async () => {},
     getBytesInUse: async () => 1000,
   } };
@@ -143,7 +149,7 @@ export async function openPanel(saved = {}, address = {}) {
   };
   chrome.tabs = {
     query: async (which) => { asked.push(which); return [tab]; }, get: async () => tab, sendMessage: async (tabId, { type }) => (type === 'look' ? view : null),
-    captureVisibleTab: async () => `data:image/jpeg,${inView}`,
+    captureVisibleTab: async (windowId) => `data:image/jpeg,${windowId === tab.windowId ? inView : 'another tab'}`,
     onActivated: chromeEvent(), onUpdated: chromeEvent(), onRemoved: chromeEvent(),
   };
   chrome.scripting = { executeScript: async ({ target, files = [] }) => { if (files.includes('watcher.js')) injected.push(target.tabId); return []; } };

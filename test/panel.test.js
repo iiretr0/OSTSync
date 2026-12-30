@@ -154,6 +154,23 @@ test('adds a playlist to the list once', async () => {
   assert.deepEqual(panel.store.queue, [CALM, FIGHT, 'ccccccccccc']);
 });
 
+test('says so when YouTube may have left out the end of a long playlist', async () => {
+  const panel = await openPanel(library);
+  panel.youtube.playlists.PLlonglonglong = Array.from({ length: 200 }, (_, i) => `song${String(i).padStart(7, '0')}`);
+  panel.$('link').value = 'https://www.youtube.com/playlist?list=PLlonglonglong';
+  panel.$('load').requestSubmit();
+  await advance(2_000);
+  assert.match(panel.$('status').textContent, /200 songs added .*some may be missing/);
+});
+
+test('takes a link that was typed without https://', async () => {
+  const panel = await openPanel(library);
+  panel.$('link').value = 'www.youtube.com/watch?v=ddddddddddd';
+  panel.$('load').requestSubmit();
+  await advance(1_000);
+  assert.ok(panel.store.queue?.includes('ddddddddddd'));
+});
+
 test('still shows what is playing after a video is added', async () => {
   const panel = await openPanel(saved);
   panel.partButton('open battle').click();
@@ -312,6 +329,70 @@ test('exports the folders, and imports them again', async () => {
   await advance(500);
   assert.deepEqual(other.store.folders, twoFolders.folders);
   assert.equal(other.store.songs[CALM].folders, undefined);
+});
+
+test('after a stop, nothing else starts until the song at hand is done', async () => {
+  const panel = await openPanel(three);
+  panel.gemini.failures[CALM] = 1; // busy, so this song takes 5 seconds longer
+  panel.$('analyze').click();
+  await until(() => panel.gemini.listened.length === 1, 'the first request');
+  panel.$('analyze').click();
+  panel.$('analyze').click(); // a double click must not start a second round beside the first
+  await advance(1_000);
+  assert.equal(panel.$('analyze').disabled, true);
+  assert.equal(panel.$('read').disabled, true);
+  await until(() => /Stopped/.test(panel.$('status').textContent), 'the end', 60_000);
+  await advance(60_000);
+  assert.deepEqual(panel.gemini.listened, [CALM, CALM]);
+  assert.ok(panel.store.songs[CALM].parts);
+  panel.$('analyze').click(); // and then it can go on
+  await until(() => panel.store.songs.ccccccccccc?.parts, 'the other songs', 60_000);
+});
+
+test('stops while it waits for a short limit, without asking again', async () => {
+  const panel = await openPanel(three);
+  panel.gemini.failure = 429;
+  panel.gemini.failures[CALM] = 3; // every model, for a minute
+  panel.$('analyze').click();
+  await until(() => /Continuing in/.test(panel.$('songs').textContent), 'the wait');
+  panel.$('analyze').click();
+  await until(() => /Stopped/.test(panel.$('status').textContent), 'the end', 2_000);
+  await advance(100_000);
+  assert.equal(panel.gemini.listened.length, 3);
+});
+
+// --- A panel in another window ---
+
+/** What another panel saves, as this one hears it. */
+let savesElsewhere = 0;
+const saveElsewhere = (panel, values) => panel.chrome.storage.local.set({ savedBy: `another panel ${++savesElsewhere}`, ...values });
+
+test('keeps songs that a panel in another window added or analyzed', async () => {
+  const panel = await openPanel(saved);
+  const other = song('ccccccccccc', [0, 60, 'long road', 5]);
+  await saveElsewhere(panel, { queue: [...saved.queue, other.videoId], songs: { ...songs, [other.videoId]: other }, folders: [{ name: 'Travel', ids: [CALM, FIGHT, other.videoId] }] });
+  await advance(100);
+  assert.ok(panel.partButton('long road'), 'it is shown here too');
+  panel.$('link').value = 'https://youtu.be/ddddddddddd';
+  panel.$('load').requestSubmit();
+  await advance(1_000);
+  assert.ok(panel.store.songs[other.videoId].parts, 'saving here does not undo it');
+  assert.deepEqual(panel.store.queue, [CALM, FIGHT, other.videoId, 'ddddddddddd']);
+});
+
+test('keeps what is typed in the editor when another panel saves, unless the song is gone there', async () => {
+  const panel = await openPanel(saved);
+  [...panel.$('songs').querySelectorAll('button.edit')][0].click();
+  const feeling = () => panel.$('songs').querySelector('.feelingInput');
+  feeling().value = 'my own words';
+  feeling().dispatchEvent(new panel.window.Event('input'));
+  await saveElsewhere(panel, { queue: [FIGHT, CALM], songs: { ...songs, [FIGHT]: { ...songs[FIGHT], title: 'New title' } } });
+  await advance(100);
+  assert.equal(feeling().value, 'my own words');
+  await saveElsewhere(panel, { queue: [FIGHT], folders: [{ name: 'My songs', ids: [FIGHT] }] });
+  await advance(100);
+  assert.equal(feeling(), null);
+  assert.match(panel.$('songs').textContent, /New title/);
 });
 
 // --- Following the pages ---
@@ -489,9 +570,9 @@ test('throws away a picture when the page turns while it is taken', async () => 
   const panel = await startReading(quiet, quiet, quiet, quiet, quiet, quiet, quiet, quiet, fight, quiet);
   const take = panel.chrome.tabs.captureVisibleTab;
   let taken = 0;
-  panel.chrome.tabs.captureVisibleTab = async () => {
+  panel.chrome.tabs.captureVisibleTab = async (windowId) => {
     if (!taken++) panel.showPage(9, { count: 10, reported: false });
-    return take();
+    return take(windowId);
   };
   panel.turnTo(6); // jumped over pages that are not known yet
   await advance(COOLDOWN + CHANGED);
@@ -518,6 +599,18 @@ test('does not ask again about a page that is reported again', async () => {
   for (let i = 0; i < 3; i++) { panel.turnTo(1); await advance(6_000); }
   assert.equal(panel.gemini.asked.length, 1);
   assert.equal(panel.youtube.starts.length, 1);
+});
+
+test('photographs the manga tab after it was moved to another window, not the tab that is left behind', async () => {
+  const panel = await startReading(quiet, fight);
+  panel.gemini.pages['page-3'] = quiet;
+  panel.gemini.pages['another tab'] = quiet;
+  panel.tab.windowId = 2;
+  await advance(6_000);
+  panel.showPage(3);
+  await advance(6_000);
+  assert.deepEqual(panel.gemini.asked.flat().filter((name) => name === 'another tab'), []);
+  assert.ok(panel.gemini.asked.flat().includes('page-3'));
 });
 
 test('ignores pages in other tabs', async () => {

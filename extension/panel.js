@@ -14,7 +14,7 @@ const $ = (id) => document.getElementById(id);
 const PAGE_GAP_MS = 5_000; // at most one page request per 5 seconds
 const AHEAD_WAIT_MS = 2_000; // how long the page in view waits for upcoming pages to load
 const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
-const waitText = (s) => (s >= 3600 ? `about ${Math.ceil(s / 3600)} hours` : `about ${Math.ceil(s / 60)} minutes`);
+const waitText = (s) => `about ${s >= 3600 ? plural(Math.ceil(s / 3600), 'hour') : plural(Math.ceil(s / 60), 'minute')}`;
 const say = (text) => { $('status').textContent = text; };
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -30,6 +30,7 @@ let folder = ''; // the name of the folder to play from, or '' for all of them
 let renaming = ''; // the name of the folder that is being renamed
 let songs = {};  // video ID -> { title, duration, parts, skipped, error }. `skipped` says why YouTube refused it
 let analyzing = false;
+let stopping = false; // the reader stopped the analysis, but a song is still being finished
 let reading = null; // { tabId, windowId, origin, page, applied, cache, failed, busy, mood }
 let current = null; // the option chosen last
 let since = 0;
@@ -49,7 +50,10 @@ const rowKey = (place, id) => `${place}\n${id}`;
 const editedRow = () => rows.get(rowKey(editing.place, editing.id)).li;
 
 const pageReader = () => chooseReader(readers, apiKey);
-const save = () => chrome.storage.local.set({ queue, songs, folders, folder });
+const me = crypto.randomUUID();
+let saves = 0;
+/** `savedBy` is new each time, so that panels in other windows know that it was not them. */
+const save = () => chrome.storage.local.set({ savedBy: `${me} ${++saves}`, queue, songs, folders, folder });
 const playable = (ids) => ids.map((id) => songs[id]).filter(isPlayable);
 const ready = () => playable(findFolder(folders, folder)?.ids ?? queue);
 const unfinished = (ids = queue) => ids.filter((id) => !songs[id]?.parts && !songs[id]?.skipped);
@@ -465,9 +469,9 @@ $('folder').onchange = () => {
 function render() {
   renderStage();
   const left = unfinished().length;
-  $('analyze').textContent = analyzing ? 'Stop analyzing' : `Analyze songs (${left})`;
+  $('analyze').textContent = stopping ? 'Stopping…' : analyzing ? 'Stop analyzing' : `Analyze songs (${left})`;
   $('analyze').hidden = !analyzing && !left;
-  $('analyze').disabled = !player.ready || !!reading || (!analyzing && !left);
+  $('analyze').disabled = !player.ready || !!reading || stopping || (!analyzing && !left);
   $('read').textContent = inWindow ? 'Stop the music' : reading ? 'Stop reading' : 'Start reading';
   $('read').disabled = !player.ready || analyzing || testing || (!reading && !inWindow && !ready().length);
   $('load').querySelector('button').disabled = !player.ready || analyzing || !!reading;
@@ -607,6 +611,8 @@ $('agreed').onclick = () => {
 
 // --- Songs ---
 
+const MOST_LISTED = 200; // YouTube's player leaves out the rest of a longer playlist, without a word
+
 $('load').onsubmit = async (event) => {
   event.preventDefault();
   const link = $('link').value;
@@ -619,9 +625,11 @@ $('load').onsubmit = async (event) => {
     let name = LOOSE;
     let ids = [video];
     let next;
+    let note = '';
     if (list) {
       const asked = playlistTitle(list);
       ids = await player.readPlaylist(list);
+      if (ids.length === MOST_LISTED) note = ` YouTube tells at most ${MOST_LISTED} songs of a playlist, so some may be missing.`;
       const title = await asked;
       ({ name, folders: next } = addPlaylist(folders, { list, title, ids }));
     } else if (queue.includes(video)) {
@@ -631,14 +639,15 @@ $('load').onsubmit = async (event) => {
     $('link').value = '';
     openedFolders.set(name, true);
     await setFolders(next);
-    say(`${plural(ids.length, 'song')} added to “${name}”.${unfinished(ids).length ? ' Next: Analyze songs.' : ''}`);
+    say(`${plural(ids.length, 'song')} added to “${name}”.${note}${unfinished(ids).length ? ' Next: Analyze songs.' : ''}`);
   } catch (error) { say(error.message); }
   render();
 };
 
 $('analyze').onclick = () => {
   if (!analyzing) return analyze(unfinished());
-  analyzing = false;
+  stopping = true; // `analyzing` stays, so that nothing else takes the player before the song is done
+  render();
   say('Stopping after this song…');
 };
 
@@ -656,7 +665,7 @@ async function analyze(ids) {
   for (let round = 0; ; round++) {
     const again = [];
     for (const [i, id] of left.entries()) {
-      if (!analyzing) break;
+      if (stopping) break;
       say(`${round ? 'Trying again' : 'Analyzing'}. ${left.length - i} left.`);
       const error = await analyzeSong(id, round + 1);
       if (error?.limited) {
@@ -665,12 +674,12 @@ async function analyze(ids) {
       }
       if (error?.temporary) again.push(id);
     }
-    if (message || !analyzing || !again.length || round === RETRY_AFTER.length) break;
+    if (message || stopping || !again.length || round === RETRY_AFTER.length) break;
     left = again;
     await waitToRetry(plural(left.length, 'song'), RETRY_AFTER[round]);
   }
-  if (!analyzing) message = 'Stopped. Finished songs are saved.';
-  analyzing = false;
+  if (stopping) message = 'Stopped. Finished songs are saved.';
+  analyzing = stopping = false;
   const failed = ids.filter((id) => songs[id]?.error || songs[id]?.skipped).length;
   say(message || (failed ? `Finished, but ${failed} failed. The reason is in the list, with a button to try again.` : 'All songs are done. Open a manga page and press Start reading.'));
   render();
@@ -678,7 +687,7 @@ async function analyze(ids) {
 
 /** Counts down, until the reader stops the analysis. */
 async function waitToRetry(what, seconds) {
-  for (const end = Date.now() + seconds * 1000; analyzing && Date.now() < end; await wait(500)) {
+  for (const end = Date.now() + seconds * 1000; !stopping && Date.now() < end; await wait(500)) {
     say(`${what} did not work yet. Trying again in ${Math.ceil((end - Date.now()) / 1000)}s…`);
   }
 }
@@ -699,7 +708,8 @@ async function analyzeSong(id, patience) {
     const { rawParts, usage, model } = await request().catch(async (error) => {
       if (!(error.retryAfter <= 90)) throw error;
       update({ progress: `Free limit reached. Continuing in ${error.retryAfter}s…` });
-      await wait(error.retryAfter * 1000);
+      for (const end = Date.now() + error.retryAfter * 1000; !stopping && Date.now() < end;) await wait(500);
+      if (stopping) throw error;
       return request();
     });
     let checked;
@@ -743,6 +753,24 @@ askFirst($('clear'), 'Clear', 'Clear all folders? Click again', async () => {
 });
 
 // --- Saved data ---
+
+/** Takes over what a panel in another window saved. Without this, the next save here would undo it. */
+function adopt({ savedBy, ...changes }, area) {
+  if (area !== 'local' || !savedBy?.newValue || savedBy.newValue.startsWith(me)) return;
+  const busy = Object.entries(songs).filter(([, song]) => analyzing && song.progress); // saved here when it is done
+  if (changes.songs) songs = { ...changes.songs.newValue, ...Object.fromEntries(busy) };
+  for (const [id, song] of Object.entries(songs)) if (!busy.some(([own]) => own === id)) delete song.progress;
+  queue = changes.queue?.newValue ?? queue;
+  folders = openFolders(changes.folders?.newValue ?? folders, queue);
+  if (!findFolder(folders, folder)) folder = '';
+  if (!folders.some(({ name }) => name === renaming)) renaming = '';
+  if (editing && !foldersOf(folders, editing.id).includes(editing.place)) editing = { ...editing, place: foldersOf(folders, editing.id)[0] };
+  if (editing && !(editing.place && songs[editing.id]?.parts)) {
+    editing = null;
+    say('The song you were editing was removed in another window.');
+  }
+  render();
+}
 
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
@@ -845,7 +873,7 @@ $('read').onclick = async () => {
   // Needed to follow the reader across chapters. Nothing slow may come before it, or the click no longer counts.
   // The provider's site was allowed when it was saved, but the reader may have taken that back.
   if (!(await allow([site, ...reader.baseUrl ? [sitePattern(reader.baseUrl)] : []]))) return say(`Without access to ${siteName(site)}, the extension cannot see the manga page.`);
-  reading = newSession({ tabId: tab.id, windowId: tab.windowId });
+  reading = newSession({ tabId: tab.id });
   render();
   say('Looking for a manga page…');
   try { await inject(tab.id); } catch { stopReading('The browser does not allow this page. Open a manga page and try again.'); }
@@ -1025,13 +1053,16 @@ async function toJpeg(width, height, draw) {
 
 const cut = (bitmap, x, y, width, height) => toJpeg(width, height, (context) => context.drawImage(bitmap, x, y, width, height, 0, 0, width, height));
 
-async function capture({ windowId, tabId }, page) {
-  if (!(await chrome.tabs.get(tabId)).active) return null; // never photograph another tab
+async function capture({ tabId }, page) {
+  // Never photograph another tab. The manga tab may have been moved to another window since reading began.
+  const { active, windowId } = await chrome.tabs.get(tabId);
+  if (!active) return null;
   const url = await chrome.tabs.captureVisibleTab(windowId, { format: 'jpeg', quality: 85 }).catch((error) => {
     if (!/activeTab/.test(error.message)) throw error;
     throw Object.assign(new Error(`${CLICK_ICON}, so the browser lets it see the page.`), { noAccess: true });
   });
-  if (!(await chrome.tabs.get(tabId)).active) return null;
+  const after = await chrome.tabs.get(tabId);
+  if (!after.active || after.windowId !== windowId) return null;
   const bitmap = await createImageBitmap(await (await fetch(url)).blob());
   const scale = bitmap.width / page.viewWidth;
   const image = await cut(bitmap, page.x * scale, page.y * scale, page.width * scale, page.height * scale);
@@ -1424,6 +1455,7 @@ let noticeSeen; // saved when Gemini was the only provider
   = await chrome.storage.local.get(['apiKey', 'readers', 'queue', 'songs', 'folders', 'folder', 'noticeSeen', 'agreed', 'layout']));
 folders = openFolders(folders, queue);
 if (!findFolder(folders, folder)) folder = '';
+chrome.storage.onChanged.addListener(adopt);
 if (!LAYOUTS.includes(layout)) layout = 'auto';
 $('layout').value = layout;
 cooldown = readCooldown((await chrome.storage.local.get('cooldown')).cooldown) ?? DEFAULT_COOLDOWN;

@@ -249,7 +249,9 @@
     if (report === lastReport) return;
     const again = lastReport === null; // first report, or shown again: worth another try
     lastReport = report;
-    chrome.runtime.sendMessage({ type: 'view', view, again }).catch(() => {}); // the panel may be closed
+    try {
+      chrome.runtime.sendMessage({ type: 'view', view, again }).catch(() => {}); // the panel may be closed
+    } catch { stopAll(); } // the extension was updated or removed, and nobody can hear this one any more
   }
   const moved = () => { clearTimeout(timer); timer = setTimeout(() => { pace = null; check(); }, SETTLE_MS); };
   const turned = (event) => { if (!['Shift', 'Control', 'Alt', 'Meta'].includes(event.key)) turns++; moved(); };
@@ -307,7 +309,14 @@
   };
   chrome.runtime.onMessage.addListener(answer);
   const beat = setInterval(() => { if (timer === null) check(); }, BEAT_MS);
-  window.ostSyncStop = () => { stop.abort(); observer.disconnect(); chrome.runtime.onMessage.removeListener(answer); clearTimeout(timer); clearInterval(beat); };
+  function stopAll() {
+    stop.abort();
+    observer.disconnect();
+    clearTimeout(timer);
+    clearInterval(beat);
+    chrome.runtime?.onMessage?.removeListener(answer);
+  }
+  window.ostSyncStop = stopAll;
   tellName();
   check();
 })();

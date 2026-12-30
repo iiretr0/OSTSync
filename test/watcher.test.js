@@ -222,3 +222,15 @@ test('copies an image for the panel, and answers when it is gone', async () => {
   assert.deepEqual(drawn, [url(2)]);
   assert.equal(await manga.ask({ type: 'copy-image', url: url(9) }), null);
 });
+
+test('stops for good when the extension was updated, without errors in the page', async () => {
+  const manga = await openStrip();
+  let tries = 0;
+  manga.window.chrome.runtime = { sendMessage: () => { tries++; throw new Error('Extension context invalidated.'); } };
+  manga.scrollTo(1);
+  await advance(SETTLED);
+  assert.equal(tries, 1);
+  manga.scrollTo(2);
+  await advance(5_000);
+  assert.equal(tries, 1);
+});
