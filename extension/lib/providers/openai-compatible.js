@@ -1,6 +1,6 @@
 // Page reading through the "chat completions" API that OpenAI introduced and many other providers copy.
 // Providers differ in what they accept besides text and images, so a refused request is tried again in a simpler form.
-import { PAGES_SCHEMA, checkPages, pagesPrompt } from '../pages.js';
+import { NUMBER_SCHEMA, PAGES_SCHEMA, VISION_QUESTION, cannotSee, checkPages, pagesPrompt } from '../pages.js';
 
 const FORMATS = ['json_schema', 'json_object', 'text']; // from the strictest to the one everybody accepts
 const EXAMPLE = 'Answer only with JSON like {"pages":[{"mood":"quiet sadness","energy":3,"choice":0}]}, with one entry per image, in the same order.';
@@ -150,20 +150,16 @@ export async function readPages({ name, config, images, options, currentIndex, p
   return { pages: checkPages({ pages }, images.length, options, name), usage, model };
 }
 
-const NUMBER_SCHEMA = { type: 'object', properties: { number: { type: 'integer' } }, required: ['number'] };
-
 /**
  * Finds out whether a model sees pictures: `image` shows `number`, and a model that only reads text cannot know it.
  * Some providers refuse the picture, others leave it out without a word.
  */
 export async function checkVision({ name, config, image, number, ...rest }) {
-  const blind = `The model “${config.model}” cannot see pictures. Choose one with image input (“vision”).`;
-  const text = 'Which number does this picture show? Answer only with JSON like {"number":0}. If you see no picture, answer {"number":-1}.';
   let data;
   try {
-    ({ data } = await ask({ ...DEFAULTS, ...rest, name, config, images: [image], text, schema: NUMBER_SCHEMA }));
+    ({ data } = await ask({ ...DEFAULTS, ...rest, name, config, images: [image], text: VISION_QUESTION, schema: NUMBER_SCHEMA }));
   } catch (error) {
-    throw /error 4\d\d: .*(image|vision|multimodal)/i.test(error.message) ? new Error(blind) : error;
+    throw /error 4\d\d: .*(image|vision|multimodal)/i.test(error.message) ? new Error(cannotSee(config.model)) : error;
   }
-  if (Number(data.number) !== number) throw new Error(blind);
+  if (Number(data.number) !== number) throw new Error(cannotSee(config.model));
 }

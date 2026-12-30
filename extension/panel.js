@@ -7,11 +7,13 @@ import { packState } from './lib/handover.js';
 import { LAYOUTS, findPages } from './lib/layout.js';
 import { OLD_AFTER_DAYS, checkEdits, countSaved, findRoom, importSongs, isOld, isPlayable, middleOf, parsePlaylistId, parseVideoId, sizeText, splitDraft, splitProblem, timeText, validateParts } from './lib/parts.js';
 import { PROVIDERS, chooseReader } from './lib/providers/index.js';
+import { LOCAL_MODELS } from './lib/providers/ollama.js';
 import { cleanAddress } from './lib/providers/openai-compatible.js';
 import { Player } from './player.js';
 
 const $ = (id) => document.getElementById(id);
 const PAGE_GAP_MS = 5_000; // at most one page request per 5 seconds
+const LOCAL_GAP_MS = 250; // an AI on this computer has no limits
 const AHEAD_WAIT_MS = 2_000; // how long the page in view waits for upcoming pages to load
 const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 const waitText = (s) => (s >= 3600 ? `about ${Math.ceil(s / 3600)} hours` : `about ${Math.ceil(s / 60)} minutes`);
@@ -1172,7 +1174,7 @@ async function readAhead(session) {
   if (session.busy) return;
   session.busy = true;
   const { cache, failed } = session;
-  while (session === reading && mode === 'follow' && pagesToRead(session.page, cache, failed).length) {
+  while (session === reading && mode === 'follow' && pagesToRead(session.page, cache, failed, pageReader().local).length) {
     await waitForTurn(session);
     if (session !== reading || mode !== 'follow') break;
     const reader = pageReader();
@@ -1186,7 +1188,7 @@ async function readAhead(session) {
     if (session !== reading) break;
     const { page } = session; // the reader may have moved while waiting
     // A page that was scrolled away cannot be photographed. It is reported when it is back.
-    const wanted = pagesToRead(page, cache, failed).filter((target) => target !== page || session.inView).slice(0, reader.maxImages);
+    const wanted = pagesToRead(page, cache, failed, reader.local).filter((target) => target !== page || session.inView).slice(0, reader.maxImages);
     if (!wanted.length) break;
     try {
       const options = listOptions(ready());
@@ -1211,7 +1213,7 @@ async function readAhead(session) {
         if (!cache.has(page.key)) break; // the manga tab is hidden; it reports again when shown
         continue;
       }
-      session.nextRequest = Date.now() + PAGE_GAP_MS;
+      session.nextRequest = Date.now() + (reader.local ? LOCAL_GAP_MS : PAGE_GAP_MS);
       const { pages, model } = await reader.readPages({
         images: loaded.map(({ image }) => image), options, previousMood: session.mood, direction: page.direction,
         onRequest: () => { session.requests++; if (session === reading) showUsage(); },
@@ -1308,22 +1310,60 @@ $('keyForm').onsubmit = async (event) => {
 function showReader() {
   const now = pageReader();
   const id = $('provider').value;
-  const { baseUrl = '', model = '' } = PROVIDERS[id];
+  const { baseUrl = '', model = '', local = false } = PROVIDERS[id];
   const config = readers.configs?.[id];
   $('readerNow').textContent = now.id === 'gemini' ? `Pages are read by Gemini${now.ready ? '' : ', once you add its key'}.`
     : `Pages are read by ${now.name}, with ${readers.configs[now.id].model}.`;
   $('ownKey').hidden = id === 'gemini';
   $('addressField').hidden = id !== 'custom';
+  $('localHelp').hidden = !local;
+  $('keyField').hidden = $('paidHelp').hidden = local;
   $('address').value = config?.baseUrl ?? baseUrl;
   $('model').value = config?.model ?? model;
+  showLocalModel();
   $('readerKey').value = '';
   $('readerKey').placeholder = config?.apiKey ? 'Saved. Type to replace it' : id === 'custom' ? 'Empty if it needs none' : 'Your own key';
   $('saveReader').textContent = config ? 'Test and use' : 'Test and save';
   $('forgetReader').hidden = !config;
   $('readerProblem').textContent = '';
-  $('pagesGoTo').textContent = now.id === 'gemini' ? 'Google’s Gemini' : now.name === now.site ? now.name : `${now.name} (${now.site})`;
-  $('otherTerms').hidden = now.id === 'gemini';
+  $('withKey').hidden = !!now.local;
+  $('pagesGoTo').textContent = now.id === 'gemini' ? 'Google’s Gemini' : now.local ? 'Ollama on this computer, and to nobody else' : now.name === now.site ? now.name : `${now.name} (${now.site})`;
+  $('otherTerms').hidden = now.id === 'gemini' || now.local;
 }
+
+/** The models for an AI on this computer. A click puts one in the form. */
+for (const { model, download, card, mac, note } of LOCAL_MODELS) {
+  const button = el('button', { type: 'button', value: model });
+  button.append(el('b', { textContent: model }), el('span', { textContent: `${note}.` }), el('span', { textContent: `${download} download. Needs a ${card} graphics card or ${mac} Mac.` }));
+  button.onclick = () => { $('model').value = model; showLocalModel(); };
+  const item = el('li');
+  item.append(button);
+  $('localModels').append(item);
+}
+function showLocalModel() {
+  const model = $('model').value.trim();
+  $('pull').textContent = `ollama pull ${model || LOCAL_MODELS[1].model}`;
+  for (const button of $('localModels').querySelectorAll('button')) button.setAttribute('aria-pressed', button.value === model);
+}
+$('model').oninput = showLocalModel;
+$('copyPull').onclick = async () => {
+  await navigator.clipboard.writeText($('pull').textContent);
+  $('copyPull').textContent = 'Copied';
+  setTimeout(() => { $('copyPull').textContent = 'Copy'; }, 2000);
+};
+
+/**
+ * Ollama answers only requests that come from the computer itself, and refuses the origin that browsers add to those
+ * of an extension. The reader chose it and allowed the access, so this panel's requests to it go without an origin.
+ */
+const openLocal = () => chrome.declarativeNetRequest.updateSessionRules({
+  removeRuleIds: [3],
+  addRules: [{
+    id: 3,
+    condition: { initiatorDomains: [location.hostname], urlFilter: `|${PROVIDERS.ollama.baseUrl}/`, resourceTypes: ['xmlhttprequest'] },
+    action: { type: 'modifyHeaders', requestHeaders: [{ header: 'origin', operation: 'remove' }] },
+  }],
+});
 
 async function saveReaders(provider, configs) {
   readers = { provider, configs };
@@ -1365,7 +1405,8 @@ $('readerForm').onsubmit = async (event) => {
   // A saved key only ever goes to the address it was saved for.
   config.apiKey = $('readerKey').value.trim() || (before?.baseUrl === config.baseUrl ? before.apiKey : '');
   if (!config.model) return problem('Write the name of a model that sees images.');
-  if (!config.apiKey && id !== 'custom') return problem('Add your API key.');
+  const { local } = PROVIDERS[id];
+  if (!config.apiKey && id !== 'custom' && !local) return problem('Add your API key.');
   const site = sitePattern(config.baseUrl);
   problem('');
   testing = true;
@@ -1373,7 +1414,8 @@ $('readerForm').onsubmit = async (event) => {
   try {
     // Nothing slow may come before this, or the click no longer counts.
     if (!(await allow([site]))) return problem(`Without access to ${siteName(site)}, the extension cannot send it pages.`);
-    $('saveReader').textContent = 'Testing…';
+    if (local) await openLocal();
+    $('saveReader').textContent = local ? 'Loading the model…' : 'Testing…';
     const number = 100 + Math.floor(Math.random() * 900);
     await chooseReader({ provider: id, configs: { [id]: config } }).checkVision({ image: await numberPicture(number), number });
     testing = false;
@@ -1396,7 +1438,7 @@ $('forgetReader').onclick = async () => {
   const site = sitePattern(forgotten.baseUrl);
   const shared = Object.values(configs).some(({ baseUrl }) => sitePattern(baseUrl) === site);
   if (!shared) await chrome.permissions.remove({ origins: [site] }).catch(() => {}); // refused while all sites are allowed
-  say(`${name} and its key are forgotten.${pageReader().ready ? ` ${pageReader().name} reads the pages.` : ''}`);
+  say(`${name} ${PROVIDERS[id].local ? 'is' : 'and its key are'} forgotten.${pageReader().ready ? ` ${pageReader().name} reads the pages.` : ''}`);
 };
 
 document.body.classList.toggle('inWindow', inWindow);
@@ -1435,6 +1477,7 @@ for (const song of Object.values(songs)) delete song.progress; // left over from
 $('settings').open = !pageReader().ready;
 for (const [id, { label }] of Object.entries(PROVIDERS)) $('provider').append(el('option', { value: id, textContent: label }));
 $('provider').value = pageReader().id;
+if (pageReader().local) await openLocal();
 showReader();
 render();
 try {

@@ -92,6 +92,18 @@ class FakeProvider {
 
   constructor(gemini) { this.gemini = gemini; }
 
+  /** Ollama has an API of its own. */
+  answerLocal(url, { body }) {
+    const { model, messages } = JSON.parse(body);
+    if (url.endsWith('/api/show')) return Response.json({ capabilities: ['completion', 'vision'] });
+    const { content, images } = messages.at(-1);
+    const names = images.map((data) => atob(data));
+    const reply = (value) => Response.json({ message: { content: JSON.stringify(value) }, done: true });
+    if (content.startsWith('Which number')) return reply({ number: Number(names[0]) });
+    this.asked.push({ url, model, names });
+    return reply({ pages: this.gemini.read(names, messages[0].content) });
+  }
+
   answer(url, { headers, body }) {
     const { model, messages: [{ content }] } = JSON.parse(body);
     const { text } = content.at(-1);
@@ -157,6 +169,7 @@ export async function openPanel(saved = {}, address = {}) {
     }
     if (url.startsWith('https://generativelanguage.googleapis.com/')) return gemini.answer(JSON.parse(options.body));
     if (url.endsWith('/chat/completions')) return provider.answer(url, options);
+    if (url.startsWith('http://localhost:11434/api/')) return provider.answerLocal(url, options);
     if (url.startsWith('https://img.example/')) return new Response(new URL(url).pathname.slice(1));
     throw new Error(`Unexpected request to ${url}`);
   };

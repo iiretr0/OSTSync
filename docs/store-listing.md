@@ -54,11 +54,11 @@ WHAT YOU GET
 • If the AI is not available, the music simply goes on.
 
 WHAT YOU NEED
-• A Google Gemini API key of your own. There is a free tier with limits. For reading pages you can use another AI provider with your own key instead, and that provider may charge you.
+• A Google Gemini API key of your own. There is a free tier with limits. For reading pages you can use another AI provider with your own key instead, and that provider may charge you. Or use a free local AI on your own computer, through Ollama.
 • Your own choice of music. OSTSync contains no music and no manga, and downloads neither. Songs play in YouTube's official player, which stays visible and may show ads.
 
 PRIVACY
-While you read, small pictures of the manga pages are sent to the AI provider you use, together with your songs' titles. The panel tells you this before anything is sent. The extension has no server, no account and no analytics. Your songs, settings and keys are saved only in your browser.
+While you read, small pictures of the manga pages are sent to the AI provider you use, together with your songs' titles. With a local AI they stay on your computer. The panel tells you this before anything is sent. The extension has no server, no account and no analytics. Your songs, settings and keys are saved only in your browser.
 
 OSTSync is free and its code is public: https://github.com/iiretr0/OSTSync
 It is not affiliated with YouTube, Google or any manga site.
@@ -83,7 +83,7 @@ It is not affiliated with YouTube, Google or any manga site.
 | `sidePanel` | Edge | The extension's whole interface is in the side panel: the YouTube player, the songs and the reading controls. |
 | `storage` | All | Saves the user's songs, song parts, folders, settings and own API keys in the browser. |
 | `scripting` | All | Adds the extension's own script (`watcher.js`, included in the package) to the tab where the user pressed "Start reading". It reports which page images are in view, so that the music follows page turns. No remote code is used. |
-| `declarativeNetRequestWithHostAccess` | All | Sets the Referer header on two kinds of the extension's own requests: for YouTube's embedded player, which refuses to play without one (error 153), and for manga images that are loaded ahead, because image servers often expect the manga site's address. It blocks nothing and does not change the requests of other pages. |
+| `declarativeNetRequestWithHostAccess` | All | Changes one header on three kinds of the extension's own requests. It sets the Referer for YouTube's embedded player, which refuses to play without one (error 153), and for manga images that are loaded ahead, because image servers often expect the manga site's address. It removes the Origin from requests to Ollama, an AI program on the user's own computer (http://localhost:11434), because Ollama refuses extensions by default. This is used only if the user chooses it. It blocks nothing and does not change the requests of other pages. |
 | `https://www.youtube.com/*` | All | Needed for YouTube's embedded player in the panel (its Referer header), and to look up the title of a playlist the user adds. |
 | `<all_urls>` (optional) | All | Not granted at installation. Manga is on many different sites, so the extension asks for the one site the user is on when they press "Start reading", and if needed for the site its reader frame or images come from, or the AI provider the user set up. The user can allow all sites with a separate button, and can take back access in the panel. |
 
@@ -104,7 +104,7 @@ OSTSync plays background music that matches the manga page the user is reading, 
 For a dashboard that wants text instead of a link. The full version is [PRIVACY.md](../PRIVACY.md).
 
 ```
-OSTSync has no server, no accounts, no analytics and no ads, and its developer receives no user data. While the user reads, small pictures of the manga page in view and up to 3 upcoming pages are sent to the AI provider the user chose (Google Gemini by default), with the user's song titles, the feelings of their parts and the mood of the previous page, only to choose fitting music. To analyze a song, its YouTube link and length are sent to Google Gemini. The user's own API key is sent only to the provider it belongs to. Music plays in YouTube's embedded player, so YouTube receives what is played, under YouTube's Terms of Service and Google's Privacy Policy. The panel explains this and asks for agreement before anything is sent to an AI provider. Songs, settings and keys are saved only in the user's browser, unencrypted. Page pictures are never saved. Removing the extension deletes all of it. Data is never sold or used for ads.
+OSTSync has no server, no accounts, no analytics and no ads, and its developer receives no user data. While the user reads, small pictures of the manga page in view and up to 3 upcoming pages are sent to the AI provider the user chose (Google Gemini by default, or a program on the user's own computer), with the user's song titles, the feelings of their parts and the mood of the previous page, only to choose fitting music. To analyze a song, its YouTube link and length are sent to Google Gemini. The user's own API key is sent only to the provider it belongs to. Music plays in YouTube's embedded player, so YouTube receives what is played, under YouTube's Terms of Service and Google's Privacy Policy. The panel explains this and asks for agreement before anything is sent to an AI provider. Songs, settings and keys are saved only in the user's browser, unencrypted. Page pictures are never saved. Removing the extension deletes all of it. Data is never sold or used for ads.
 ```
 
 ## 5. Notes for the reviewer
